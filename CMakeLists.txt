@@ -1,0 +1,73 @@
+cmake_minimum_required(VERSION 3.16)
+project(EarthBoundNative LANGUAGES C)
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+set(EB_WIDTH 352 CACHE STRING "Engine viewport width")
+set(EB_HEIGHT 224 CACHE STRING "Engine viewport height")
+option(EB_BUILD_TESTS "Build local verification tools" ON)
+option(EB_PLAYER "Build the application" ON)
+option(EB_STATIC_SDL "Use a static SDL2 build for the portable package" OFF)
+option(EB_SANITIZE "Enable address and undefined behaviour checks" OFF)
+set(GAME "${CMAKE_CURRENT_SOURCE_DIR}/upstream/earthbound/src" CACHE PATH "Root of the reconstructed C game source")
+set(TAMP "${GAME}/vendor/tamp/tamp/_c_src")
+set(APU "${GAME}/vendor/lakesnes/snes")
+if(NOT EXISTS "${TAMP}/tamp/common.c")
+  message(FATAL_ERROR "Run python3 scripts/sources.py first")
+endif()
+if(EB_SANITIZE)
+  add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer)
+  add_link_options(-fsanitize=address,undefined)
+endif()
+add_compile_options(-ffunction-sections -fdata-sections -fvisibility=hidden -fno-strict-aliasing)
+add_link_options(-Wl,--gc-sections)
+if(ANDROID)
+  add_link_options(-Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384)
+endif()
+
+file(GLOB GAME_SOURCES CONFIGURE_DEPENDS
+  "${GAME}/core/*.c" "${GAME}/entity/*.c" "${GAME}/intro/*.c"
+  "${GAME}/game/*.c" "${GAME}/data/*.c" "${GAME}/snes/*.c")
+add_library(earthbound STATIC
+  ${GAME_SOURCES} "${GAME}/game_main.c" "${GAME}/platform/platform_render.c"
+  "${APU}/apu.c" "${APU}/dsp.c" "${APU}/spc.c" "${APU}/statehandler.c"
+  "${TAMP}/tamp/common.c" "${TAMP}/tamp/compressor.c" "${TAMP}/tamp/decompressor.c"
+  native/layout/registry.c native/import.c native/hallz.c native/storage.c native/player.c
+  third_party/sha256/sha-256.c)
+target_include_directories(earthbound PUBLIC native native/layout "${GAME}" "${GAME}/include"
+    "${APU}" "${TAMP}" third_party/sha256)
+target_compile_definitions(earthbound PUBLIC USA=1 EB_ENABLE_AUDIO=1 EB_POWER_OFF_TO_TITLE=1
+   EB_PIXEL_GREEN_LSB=1 EB_PIXEL_RGB565=1 EB_VIEWPORT_WIDTH=${EB_WIDTH} EB_VIEWPORT_HEIGHT=${EB_HEIGHT})
+target_link_libraries(earthbound PUBLIC m)
+set_source_files_properties(native/import.c native/hallz.c native/storage.c native/player.c
+    PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra;-Werror")
+
+if(EB_BUILD_TESTS)
+  add_executable(eb-import-test tests/import.c)
+  target_link_libraries(eb-import-test PRIVATE earthbound)
+  add_executable(eb-check tests/check.c)
+  target_link_libraries(eb-check PRIVATE earthbound)
+endif()
+
+if(EB_PLAYER)
+  if(ANDROID)
+    add_library(earthbound_us SHARED android/bridge.c)
+    target_link_libraries(earthbound_us PRIVATE earthbound jnigraphics log)
+    target_compile_options(earthbound_us PRIVATE -Wall -Wextra -Werror)
+  else()
+    find_package(SDL2 REQUIRED CONFIG)
+    add_executable(EarthBound native/linux.c)
+    target_compile_options(EarthBound PRIVATE -Wall -Wextra -Werror)
+    if(EB_STATIC_SDL)
+      set(EB_SDL SDL2::SDL2-static)
+    else()
+      set(EB_SDL SDL2::SDL2)
+    endif()
+    target_link_libraries(EarthBound PRIVATE earthbound ${EB_SDL})
+    if(EB_BUILD_TESTS)
+      add_executable(eb-controller-test tests/controller.c)
+      target_link_libraries(eb-controller-test PRIVATE earthbound ${EB_SDL})
+      target_compile_options(eb-controller-test PRIVATE -Wall -Wextra -Werror)
+    endif()
+  endif()
+endif()

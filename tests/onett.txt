@@ -1,0 +1,90 @@
+# u d l r are directions, capital letters are face or shoulder buttons.
+# Numbers count frames, a standalone number is a wait. @ marks a checkpoint.
+
+# Leave the bedroom, cross the hall and go downstairs.
+l128 90
+d12 l136
+u7 l40 110
+d26 r95
+u14 r132 u12 r24 90 @yard dl13 d62
+
+# Walk up the hill to the roadblock and talk with Pokey.
+u8 l90
+r39 dl40 d82
+dl70 l114
+ul55 l95 u36
+ul57 u78
+l45 u81
+l56 ul28 l68
+d20 dl42 l87
+u14 l106 u102
+d8 l60 u88
+l15 u45 ul70
+l42 u48 r108
+dr64 d55
+ur50 u30 ur64
+u55 ul40
+r121
+r32 dr58 d45
+ur20 r102 u12 L 145 @pokey A 180
+A 142 A 142 A 238 A 116
+A 120
+
+# Go back home and agree to go to bed.
+l88 ul50 u28 ul54 l108
+r13 u26 ul26 l132
+dr9 d133 l32 ul104 l134 d85 dr43 d63
+u23 l69 dr39 d55 dr38 d68
+r16 d85 r72 d18 r100
+d9 r117 ur69 r66 d94
+r117 dr68 r105 ur54 u91
+l11 d53 dr66 r101 d5 r38 ur63 u88 ur50
+d6 r32 ur30 u82 ur48
+r35 u37 ur14 u26 88
+L 212 @mom A 150
+A 148 @bedtime A 116
+600 580 @secondnight
+
+# Answer the door and agree to help find Picky.
+l128 90 d12 l136 u7 l40 110 d26 r95
+u14 r132 u12 r24 90
+174 @knock A 128 @d2 A 145 @d3 A 140 @d4 A 165 @d5 A 132
+A 171 A 172 A 140 A 150 A 150 A 150 A 146 @story A 154 A 140
+A 170 A 140 A 180
+
+# Talk to Mom, change clothes, find and equip the bat.
+l60 d10 L 243 @mom2 A 200 @mom3 A 200 @mom4 A 133
+A 181 A 181 A 265 @pjs A 400
+B 30 l128 90 d12 l64 u38 110
+l54 u12 l58
+d17 l22 L 189 @gift A 130
+A 134 A 110
+A 34 r d A 44
+A 22 A 42 @equip B 16 B 16 u17 r110
+d8 r26 90 d32 l84 u8 l45 90
+
+# Recruit King and Pokey, then pick up the ringing phone.
+d30 r153 u30 L 182 @king A 155 @king2 A 170
+398 r27 u6 L 170
+d11 r28 u18 L 180
+A 146 A 550 d7 r49 u9 r25 120
+A 305 d7 r49 u9 r25 120 @party
+d9 l91 u30 L 160
+A 200 @dad A 200 A 200 A 200 A 200 A 200 @dad2 A 200 A 220
+A 134 A 168 A 156 A 156 @dad3 A 136 A 150
+
+# Call Dad and record the journey in the first save slot.
+L 110 @phone A 280 @call
+A 365 A 180 A 170 A 165
+3 @record A 231 @saved A 130
+138 @dadpause A 168 A 155 A 140
+A 170 A 250
+A 125 d20 r92 u14 r26 112
+
+# Approach the Coil Snake and fight with Bash.
+dl13 d62 u8 l60
+d22 dl44 140
+140 @snake A 40 @select A 586
+A 178 A 185 A 182 @battle1 A 155
+42 A 186 A 173 @victory A 180 A 180
+B 72 @won

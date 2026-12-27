@@ -1,0 +1,33 @@
+# Local builds, downloaded dependencies and all cartridge-derived material
+/build/
+/dist/
+/private/
+/upstream/
+/local.properties
+*.[sS][mM][cC]
+*.[sS][fF][cC]
+*.[sS][rR][mM]
+*.[sS][aA][vV]
+*.ebpak
+*.ebdata
+*.state
+quick.[01]
+suspend.[01]
+session.lock
+
+# Packages, private signing credentials and development tools
+*.apk
+*.aab
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+*.key
+*.idsig
+*.pyc
+__pycache__/
+.venv/
+.local/
+.env
+.env.*

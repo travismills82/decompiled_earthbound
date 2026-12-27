@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'">
+<title>EarthBound · Source index</title>
+<style>
+:root{color-scheme:dark;font:16px system-ui;--line:#2c3550;--gold:#ffd075;--mint:#82ecd4}
+*{box-sizing:border-box}body{margin:0;background:#0b1023;color:#f7f4e8}
+main{max-width:1440px;margin:auto;padding:clamp(16px,4vw,56px)}
+h1{margin:0;font-size:clamp(26px,5vw,46px);letter-spacing:-.04em}h1 span{color:var(--gold)}
+a{color:var(--mint)}a:hover{text-decoration:none}
+p,footer{color:#c5c4e0;line-height:1.6;max-width:76ch}
+nav,form{display:flex;gap:.5rem;flex-wrap:wrap;align-items:center;margin:1rem 0}
+button,input,select{background:#1d2543;color:inherit;border:1px solid var(--line);font:inherit;border-radius:10px;padding:.7rem}
+input{flex:1;min-width:12em}button{cursor:pointer}button[aria-pressed=true]{background:var(--mint);color:#0b1023}
+button:disabled{opacity:.45;cursor:default}output{margin-right:auto}section{overflow:auto;max-height:65vh}
+table{width:100%;text-align:left;border-collapse:collapse;font:14px ui-monospace,monospace}
+th,td{padding:.8rem;white-space:nowrap;border-bottom:1px solid var(--line)}
+thead{position:sticky;top:0;background:#171f37;color:var(--gold)}tr:hover{background:#1d2847}
+footer{margin:18px 0;font-size:14px}::placeholder{color:#b2b4c9}
+</style>
+<main>
+<h1><span>EarthBound</span> / Source index</h1>
+<p>US cartridge · 48 verified banks · Local files</p>
+<nav id="tabs" aria-label="Tables"></nav>
+<form onsubmit="return false"><input id="find" type="search" aria-label="Filter" placeholder="Search for a name, hex address or file" autofocus>
+<select id="bank" aria-label="ROM bank"><option value="">All banks</option></select>
+<button type="button" id="clear">Clear</button></form>
+<nav><output id="count" aria-live="polite"></output>
+<button id="prev">Previous</button><button id="next">Next</button></nav>
+<section><table><thead id="head"></thead><tbody id="body"></tbody></table></section>
+<footer>Addresses use SNES HiROM. File offsets omit the optional 512-byte copier header.
+The C column links unique name matches. Function boundaries and implementations can differ.
+The C view also lists compiled functions with different names. Source links open the local files.
+<br><a href="build/symbols.tsv">Labels</a> · <a href="build/functions.tsv">C functions</a> ·
+<a href="build/banks.tsv">Banks</a> · <a href="build/verification.json">Verification</a></footer>
+</main>
+<script>
+"use strict";
+const all=/* LOCAL_SYMBOLS */;
+const by=id=>document.getElementById(id);
+const titles=['65816 labels','C functions','ROM banks'];
+const heads=[['SNES','File offset','Label','Assembly','Same name in C'],['Function','C source'],['Bank','File offset','SHA-256']];
+let mode=0, page=0, rows=[],size=100;
+function item(el,tag,name) {
+    const node=document.createElement(tag);
+    node.textContent=name;
+    el.appendChild(node);
+    return node;
+}
+function source(row,file,n) {
+    const td=item(row,'td','');
+    if(file) {
+        const a=item(td,'a',file+' · '+n);
+        a.href=file+'#L'+n;
+    }
+}
+function show() {
+    const start=page*size,end=Math.min(start+size,rows.length);
+    by('count').textContent=(rows.length?start+1:0)+'–'+end+' of '+rows.length;
+    by('prev').disabled=!page;
+    by('next').disabled=end===rows.length;
+    by('body').replaceChildren();
+    for(const d of rows.slice(start,end)) {
+        const tr=item(by('body'),'tr','');
+        if(mode===1) {item(tr,'td',d[0]);source(tr,d[1],d[2]);continue}
+        for(const t of d.slice(0,3))item(tr,'td',t);
+        if(mode===0) {source(tr,d[3],d[4]);source(tr,d[6],d[7])}
+    }
+    document.querySelector('section').scrollTop=0;
+}
+function update() {
+    const term=by('find').value.trim().replace(/^(0x|\$)/i,'').toLowerCase(),bank=by('bank').value;
+    rows=all[mode].filter(d=>(mode===1||!bank||d[0].startsWith(bank))&&(!term||d.join(' ').toLowerCase().includes(term)));
+    page=0;show();
+}
+function choose(m) {
+    mode=m;
+    [...by('tabs').children].forEach((b,i)=>b.setAttribute('aria-pressed',i===m?'true':'false'));
+    by('bank').hidden=m===1;
+    by('head').replaceChildren();
+    const tr=item(by('head'),'tr','');
+    for(const label of heads[mode])item(tr,'th',label);
+    update();
+}
+titles.forEach((label,i)=>item(by('tabs'),'button',label).onclick=()=>choose(i));
+for(const d of all[2])item(by('bank'),'option',d[0]).value=d[0];
+by('find').oninput=by('bank').onchange=update;
+by('clear').onclick=()=>{by('find').value=by('bank').value='';update()};
+by('prev').onclick=()=>{if(page){page--;show()}};
+by('next').onclick=()=>{if((page+1)*size<rows.length){page++;show()}};
+choose(0);
+</script>
+</html>

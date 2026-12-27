@@ -1,0 +1,4 @@
+cyclopts==5.10.0
+pydantic==2.14.4
+PyYAML==6.0.5
+Pillow==13.0.0
