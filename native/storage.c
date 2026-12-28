@@ -1,6 +1,7 @@
 /* The retail cache, 8 KiB battery image, manual snapshots and suspend
  * snapshots have independent lifetimes. All data lives outside the program. */
 #include "storage.h"
+#include "hd.h"
 #include "platform/platform.h"
 #include "data/assets.h"
 #include "include/constants.h"
@@ -283,4 +284,21 @@ size_t platform_savestate_read(int slot, size_t off, void *dst, size_t size) {
 void *platform_savestate_scratch(size_t *out) {
     *out=sizeof scratch;
     return scratch;
+}
+
+bool eb_store_pack(const uint8_t *bytes, size_t length) {
+    return replace_file(EB_PACK,bytes,length);
+}
+
+uint8_t eb_graphics_preference(void) {
+    uint8_t mode=0;
+    int fd=openat(folder,"graphics.cfg",O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK);
+    if (fd<0) return 0;
+    bool ok=read_all(fd,&mode,1);
+    close(fd);
+    return ok ? mode:0;
+}
+
+bool eb_store_graphics(uint8_t mode) {
+    return replace_file("graphics.cfg",&mode,1);
 }

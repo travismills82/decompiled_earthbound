@@ -89,7 +89,7 @@ def main():
         for entry in z.infolist():
             name = PurePosixPath(entry.filename).relative_to(PROJECT)
             assert '..' not in name.parts and name.parts[0] not in {'upstream','private','build','dist'}
-            assert name.suffix in {'.h','.c','.md','.java','.xml','.inc','.sh','.txt','.html','.py','.Dockerfile'} \
+            assert name.suffix in {'.h','.c','.md','.java','.xml','.inc','.cmake','.sh','.txt','.html','.py','.Dockerfile'} \
                 or str(name)=='.gitignore', name
             assert z.read(entry) == (ROOT/name).read_bytes()
             assert '\0' not in z.read(entry).decode('utf-8')
@@ -101,9 +101,13 @@ def main():
             assert '..' not in path.parts and entry.isfile()
             if path.name == 'EarthBound':
                 assert entry.mode & 0o111 and tf.extractfile(entry).read() == linux
+            elif str(path) == 'scripts/textures.py':
+                assert tf.extractfile(entry).read() == (ROOT/path).read_bytes()
             else:
                 assert path.suffix in {'.md','.txt'}
         tf.extractall(tmp, filter='data')
+        for f in ['docs/TEXTURES.md','scripts/textures.py']:
+            assert (Path(tmp)/LINUX/f).read_bytes() == (ROOT/f).read_bytes()
         binary = Path(tmp) / LINUX / 'EarthBound'
         profile = Path(tmp) / 'temporary game'
         cmd = [binary, '--import-only', '--data-dir', profile]

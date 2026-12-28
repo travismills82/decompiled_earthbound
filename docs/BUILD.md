@@ -5,7 +5,7 @@ Start in the project root on Linux. The repository contains the Android and Linu
 ## Two build paths
 
 * **SNES** uses the community 65816 disassembly, extracted cartridge resources, and the donor's sound program. The assembler and linker create a cartridge image. The verification step compares the result with every byte of the unheadered input.
-* **Linux and Android** compile the [community C reconstruction](CREDITS.md) for the target CPU. The original game logic runs as native code. A software renderer implements SNES video behavior. LakeSnes runs the SPC700 sound program and DSP. The original studio C source and development history are unavailable.
+* **Linux and Android** compile the [community C reconstruction](CREDITS.md) for the target CPU. The original game logic runs as native code. A software renderer implements SNES video behavior and HD tile composition. Smooth 4X uses the GPU where supported. LakeSnes runs the SPC700 sound program and DSP. The original studio C source and development history are unavailable.
 
 Both paths target the US retail image. A 512-byte copier header is recognized and skipped. The unheadered image is 3,145,728 bytes. Its SHA-256 is `a8fe2226728002786d68c27ddddf0b90a894db52e4dfe268fdf72a68cae5f02e`.
 
@@ -16,6 +16,10 @@ Use Python 3.12 or newer, Git, CMake, Ninja, and a C compiler with fixed-width e
 ```sh
 python3 scripts/sources.py
 ```
+
+The build uses `native/ppu.cmake` to insert hooks into a build-directory copy of the pinned PPU renderer. The adapter checks the source digest before applying the hooks. The checkout and recovered C sources are left unchanged. If you change the upstream renderer itself, review the hooks against the new revision. The source browser builds the unmodified renderer with `EB_SOURCE_INDEX=ON` so its links still refer to the recovered file and line numbers.
+
+The [graphics guide](TEXTURES.md) covers the shared shader, texture file format and optional Python editor. Pillow is needed only for PNG work and the editing tests.
 
 ### Linux
 
@@ -96,4 +100,4 @@ python3 scripts/package.py
 (cd dist && sha256sum -c SHA256SUMS)
 ```
 
-The Linux tarball contains the executable, docs and dependency notices. The project ZIP is assembled from an explicit list of text files. It excludes the build tree, upstream checkout, cartridge, converted cache, extracted resources, signing files, test screenshots and saves. Extract with a tool that preserves shell script permissions. Keep private data and the signing identity out of published packages. See [credits](CREDITS.md) and the [test record](TESTING.md).
+The Linux tarball contains the executable, the texture editor, docs and dependency notices. The project ZIP is assembled from an explicit list of text files. It excludes the build tree, upstream checkout, cartridge, converted cache, extracted resources, signing files, test screenshots, tile captures, custom packs and saves. Extract with a tool that preserves shell script permissions. Keep private data and the signing identity out of published packages. See [credits](CREDITS.md) and the [test record](TESTING.md).

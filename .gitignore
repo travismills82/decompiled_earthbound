@@ -31,3 +31,8 @@ __pycache__/
 .local/
 .env
 .env.*
+
+# Player-authored packs, original tile captures and local editing workspaces
+*.[eE][bB][hH][dD]
+*.[eE][bB][tT][iI][lL][eE][sS]
+graphics.cfg

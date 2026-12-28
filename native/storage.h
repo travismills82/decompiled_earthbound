@@ -16,3 +16,6 @@ bool eb_has_snapshot(bool automatic);
 void eb_use_snapshot(bool automatic);
 void eb_boot_memory(bool enabled);
 bool eb_save_failed(void);
+bool eb_store_pack(const uint8_t *bytes, size_t length);
+uint8_t eb_graphics_preference(void);
+bool eb_store_graphics(uint8_t mode);

@@ -26,7 +26,11 @@ final class GameCanvas extends View {
     private boolean portrait, showDeck=true, wide;
     private int touch, keys, axes, pending, last;
     private Bitmap stars;
-    final Bitmap frame=Bitmap.createBitmap(352,224,Bitmap.Config.RGB_565);
+    private final Object frameLock=new Object();
+    private Bitmap frame=Bitmap.createBitmap(352,224,Bitmap.Config.RGB_565);
+    private volatile boolean shaderCapable=android.os.Build.VERSION.SDK_INT>=33;
+    private boolean useShader;
+    private SmoothShader smooth;
     volatile boolean turbo,triggerFast;
     boolean fastForward() { return turbo || triggerFast; }
 
@@ -103,7 +107,6 @@ final class GameCanvas extends View {
         float fw=Math.min(width,avail*aspect),fh=fw/aspect;
         float y=portrait && showDeck ? top+Math.max(0,(avail-fh)*.16f) : (h-fh)/2;
         area.set((w-fw)/2,y,(w+fw)/2,y+fh);
-        crop.set(wide ? 0:48,0,wide ? 352:304,224);
         float bar=portrait ? 35*unit:33*unit;
         float edge=portrait ? 37*unit:45*unit;
         if (!showDeck && area.top<58*unit) return;
@@ -188,10 +191,45 @@ final class GameCanvas extends View {
         }
     }
 
+    // Called by the engine thread. Keep one stable lock when changing resolution.
+    int render(int mode,int packScale,short[] audio,int speed) {
+        int buttons=poll();
+        boolean gpu=mode==GameRunner.SMOOTH && shaderCapable;
+        int s=mode==GameRunner.CUSTOM ? packScale : mode==GameRunner.SMOOTH && !gpu ? 4:1;
+        synchronized (frameLock) {
+            if (frame.getWidth()!=352*s)
+                frame=Bitmap.createBitmap(352*s,224*s,Bitmap.Config.RGB_565);
+            useShader=gpu;
+            return NativeGame.step(buttons,frame,audio,speed);
+        }
+    }
+
+    private void gameImage(Canvas c) {
+        if (useShader && shaderCapable) {
+            if (c.isHardwareAccelerated()) {
+                try {
+                    if (smooth==null) {
+                        smooth=new SmoothShader();
+                        android.util.Log.i(GameRunner.TAG,"Smooth 4X · Android GPU shader");
+                    }
+                    smooth.draw(c,frame,area,wide);
+                    return;
+                } catch (RuntimeException ex) {
+                    android.util.Log.w(GameRunner.TAG,"Using software Smooth 4X",ex);
+                    smooth=null;
+                }
+            }
+            shaderCapable=false;
+        }
+        int s=frame.getWidth()/352;
+        crop.set((wide ? 0:48)*s,0,(wide ? 352:304)*s,224*s);
+        c.drawBitmap(frame,crop,area,pixels);
+    }
+
     @Override protected void onDraw(Canvas c) {
         if (stars==null) return;
         c.drawBitmap(stars,0,0,null);
-        synchronized (frame) { c.drawBitmap(frame,crop,area,pixels); }
+        synchronized (frameLock) { gameImage(c); }
         if (portrait && area.top>55*unit)
             caption(c,"E A R T H B O U N D",getWidth()/2f,35*unit,13,GOLD,BOLD);
         if (showDeck) dpad(c);

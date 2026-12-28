@@ -1,4 +1,6 @@
 #include "player.h"
+#include "hd.h"
+#include "platform/platform.h"
 #include "sha-256.h"
 #include "core/log.h"
 #include "core/memory.h"
@@ -18,6 +20,34 @@ static uint64_t audible;
 static uint8_t stereo[SIZE_OF_SHA_256_HASH];
 static struct Sha_256 samples;
 static unsigned peak;
+static unsigned hd_checks,hd_matches;
+
+/* An identity pack replaces every captured tile with its exact nearest
+ * enlargement. Compare the two render paths on the same live PPU state
+ * without advancing the engine or altering the replay's recorded frame. */
+static bool check_identity(void) {
+    static uint16_t saved[EB_HEIGHT][EB_WIDTH];
+    memcpy(saved,eb_pixels,sizeof saved);
+    platform_render_frame(NULL);
+    static uint16_t native[EB_HEIGHT][EB_WIDTH];
+    memcpy(native,eb_pixels,sizeof native);
+    if (!eb_hd_select(EB_CUSTOM)) return false;
+    platform_render_frame(NULL);
+    unsigned s=eb_hd_scale;
+    hd_checks++;
+    hd_matches+=eb_hd_hits;
+    eb_hd_select(EB_ORIGINAL);
+    memcpy(eb_pixels,saved,sizeof saved);
+    for (unsigned y=0;y<EB_HEIGHT*s;y++) for (unsigned x=0;x<EB_WIDTH*s;x++) {
+        uint16_t expected=native[y/s][x/s], actual=eb_hd_pixels[y*EB_WIDTH*s+x];
+        if (actual!=expected) {
+            fprintf(stderr,"Identity pack mismatch at frame %" PRIu64 " (%u,%u) got %04x expected %04x\n",
+                eb_frames,x,y,actual,expected);
+            return false;
+        }
+    }
+    return true;
+}
 
 /* The extra scene probes link into eb-check only. Starting from a fresh game
  * snapshot lets us test later assets without modifying a player's save file. */
@@ -85,13 +115,17 @@ static bool shot(const char *path) {
 }
 
 int main(int argc,char **argv) {
-    if (argc!=3 || !eb_set_folder(argv[1])) {
-        fprintf(stderr,"Usage: eb-check DATA_DIR CARTRIDGE_OR_DASH < script\n");
+    bool capture=argc==5 && !strcmp(argv[3],"--dump-tiles");
+    bool identity=argc==5 && !strcmp(argv[3],"--verify-identity");
+    if ((argc!=3 && !capture && !identity) || !eb_set_folder(argv[1])) {
+        fprintf(stderr,"Usage: eb-check DATA_DIR CARTRIDGE_OR_DASH [--dump-tiles NEW_FILE | --verify-identity PACK] < script\n");
         return 2;
     }
     EbResult result=strcmp(argv[2],"-") ? eb_import_path(argv[2]) : eb_cache();
     if (result!=EB_OK) { fprintf(stderr,"%s\n",eb_message(result)); return 3; }
     if (!eb_boot()) return 4;
+    if (capture && !eb_hd_capture(argv[4])) return 14;
+    if (identity && eb_hd_load(argv[4],false)!=HD_OK) return 15;
     sha_256_init(&samples,stereo);
     char line[4096];
     while (fgets(line,sizeof line,stdin)) {
@@ -115,6 +149,7 @@ int main(int argc,char **argv) {
             printf("location=(%u,%u) direction=%u\n",game_state.leader_x_coord,
                    game_state.leader_y_coord,game_state.leader_direction);
         } else if (!strcmp(line,"status")) {
+            if (identity && !check_identity()) return 16;
             status();
         } else if (!strncmp(line,"shot ",5)) {
             if (!shot(line+5)) return 5;
@@ -137,6 +172,17 @@ int main(int argc,char **argv) {
         if (eb_save_failed()) return 10;
     }
     status();
+    if (capture) {
+        unsigned count;
+        bool full;
+        if (!eb_hd_finish(&count,&full)) return 17;
+        printf("Captured %u tiles%s\n",count,full?" (limit reached)":"");
+    }
+    if (identity) {
+        if (!hd_matches) return 18;
+        printf("PASS %uX identity at %u checkpoints, %u matched tile runs\n",eb_hd_scale,hd_checks,hd_matches);
+    }
+    eb_hd_close();
     eb_sound_stop();
     return 0;
 }

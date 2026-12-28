@@ -1,6 +1,6 @@
 # EarthBound for Android and Linux
 
-Play the US edition of EarthBound with an Xbox controller, touch controls or a keyboard. Both native players run offline after a one-time import.
+Play the US edition of EarthBound with an Xbox controller, touch controls or a keyboard. Both native players run offline after a one-time import. Choose original pixels, **Smooth 4X** or a [custom HD texture pack](docs/TEXTURES.md).
 
 **Bring your own uncompressed US cartridge image** (`.smc` or `.sfc`). The downloads contain the players only. The game data comes from your own file.
 
@@ -36,6 +36,14 @@ cd EarthBound-linux-x86_64
 On Linux, **A** or **Menu** opens the system file picker from the import screen. Use the mouse or keyboard to choose the file. The player skips this step when it finds a verified cache or a compatible cartridge.
 
 At the title screen, press **Menu** on Xbox, **Start** on the phone or **Enter** on the keyboard. Press **A** on Xbox or **X** on the keyboard to confirm. If the opening logos are playing, wait a moment and press Start again.
+
+## Graphics
+
+Open **Pause → Graphics** while playing. Both apps start in **Original** and remember the mode you select. **Smooth 4X** smooths pixel edges with a GPU shader on supported hardware, with a software fallback. It needs no extra files.
+
+For **Custom pack**, choose **Import pack** and select an EarthBound `.ebhd` file. The player supports 2×, 4× and 8× indexed replacements. Unmatched tiles keep their original art. Linux also accepts drag-and-drop, **F2** to switch modes and **F3** to reload. Try `./EarthBound --textures 4x` for a single launch.
+
+The [texture guide](docs/TEXTURES.md) covers importing, capturing tiles, editing indexed PNG sheets, building packs and live reload. The Linux archive includes the Python editor. The downloads contain no replacement artwork.
 
 ## Xbox controls
 

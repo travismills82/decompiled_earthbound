@@ -2,7 +2,20 @@
 
 Results from December 27, 2026. These tests cover the US edition. The Android and desktop apps share their game, input sampling, storage, resource conversion, video and audio code. Controller events enter through platform-specific front ends.
 
-## Results
+## Graphics in v1.1.0
+
+| Area | Observed result |
+| --- | --- |
+| Smooth 4X | Read back the Linux OpenGL output at 4× in wide, classic and wide views. All pixels matched two CPU Scale2x passes. The test pattern changed 161,885 subpixels in wide view and 117,826 in classic view compared with nearest-neighbor scaling. The OnePlus 7 Pro selected the Android GPU shader. |
+| Custom packs | Synthetic 2×, 4× and 8× packs passed 211,943,424 subpixel comparisons per run on Linux x86-64, the OnePlus 7 Pro and a 16 KiB page Android x86-64 emulator. Covered flips, priorities, sprite order, transparency, windows, fades, color math, edge extension and invalid reloads. Linux also passed with address and undefined-behavior sanitizers. |
+| Game artwork | Captured both test routes locally and built unmodified 4× packs with 4,153 and 5,492 replacement tiles. Compared each output subpixel with its original game pixel at 47 gameplay and 30 scene checkpoints. All matched, covering 384,972 and 242,537 matching tile runs respectively. Both original-mode replays matched on Linux and the physical 7 Pro, including audio checksums and battery saves. |
+| Linux player | Tested the software fallback, tile capture, importing a pack through Zenity, cycling modes, reloading a changed scale, retaining the active pack after an invalid edit and restoring the choice at launch. Virtual Xbox profiles navigated the graphics menu. The editor passed indexed PNG edits, format checks, round trips and merge conflicts. |
+| Android player | Used a separate test installation on the 7 Pro for graphics changes. Checked the system picker, the private copy of an imported 4× pack, cold startup and all three pack scales. On an Android 16 emulator an invalid import kept the working pack. The signed update also launched on the 16 KiB emulator. |
+| In-place update | On the 7 Pro the signed APK replaced v1.0.0 with the same signing certificate, app ID, data folder and original install time. The installed APK matched the build byte for byte. The app verified the existing cache and offered Continue. The update check stopped there to leave the saved session untouched. |
+
+Short, muted opening runs in the separate 7 Pro profile measured 60.07 game updates per second with Smooth 4X and 60.09, 58.99 and 60.06 with 2×, 4× and 8× packs respectively. Each sample covered 600 game frames with about 1,200 replacement tiles in each pack. These measurements cover engine updates. Display refresh, pack density and sustained thermal performance can vary.
+
+## Original release tests
 
 | Area | Observed result |
 | --- | --- |
@@ -54,6 +67,29 @@ python3 tests/replay.py build/portable/eb-check --scenes --screens
 python3 tests/storage.py dist/EarthBound build/portable/eb-check EarthBound.smc build/story/data/EarthBound.srm
 python3 tests/artifacts.py
 ```
+
+### Graphics checks
+
+The synthetic renderer and editor tests need Python 3.10 or newer and Pillow. The shader test needs a working OpenGL context. The Android test runs a standalone executable and synthetic fixtures in a temporary folder on the specified device. These tests need no cartridge.
+
+```sh
+python3 tests/texture_pack.py build/portable/eb-hd-test
+build/portable/eb-shader-test
+scripts/native-android.sh
+DEVICE=SERIAL EXPECT_DEVICE=OnePlus7Pro tests/device-textures.sh
+```
+
+To compare an unedited pack against the original game, run the gameplay replay above first. Use the same input script for both passes. Substitute `scenes` for `story` to exercise the scene route. Keep these captures and sheets private.
+
+```sh
+work=$(mktemp -d build/graphics.XXXXXXXX)
+build/portable/eb-check "$work/capture" EarthBound.smc --dump-tiles "$work/run.ebtiles" <build/story/start.play
+python3 scripts/textures.py export "$work/run.ebtiles" "$work/sheets" --scale 4
+python3 scripts/textures.py build "$work/sheets" "$work/run.ebhd" --include-unchanged
+build/portable/eb-check "$work/compare" EarthBound.smc --verify-identity "$work/run.ebhd" <build/story/start.play
+```
+
+### Player and storage checks
 
 Use the byte comparison command directly for an unheadered input. The recovery script handles the optional header automatically. Passing `--compare /path/to/second/dist` to the artifact test also checks an independent build. The controller test needs SDL 2.24 or newer and no physical pad connected to that Linux process. The desktop window test needs Xvfb, xauth, xdotool, Zenity and Pillow with X11 support.
 

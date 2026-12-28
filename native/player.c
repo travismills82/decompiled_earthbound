@@ -1,4 +1,5 @@
 #include "player.h"
+#include "hd.h"
 #include "game_main.h"
 #include "core/state_dump.h"
 #include "game/audio.h"
@@ -67,7 +68,7 @@ void eb_sound_stop(void) { if (started) audio_shutdown(); }
 
 bool platform_video_init(void) { return true; }
 void platform_video_shutdown(void) {}
-void platform_video_begin_frame(void) {}
+void platform_video_begin_frame(void) { eb_hd_begin(); }
 void platform_video_send_scanline(int y,const pixel_t *src) {
     if ((unsigned)y<EB_HEIGHT) memcpy(eb_pixels[y],src,sizeof eb_pixels[y]);
 }

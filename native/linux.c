@@ -1,5 +1,6 @@
 #include "player.h"
 #include "overlay.h"
+#include "smooth_gl.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -18,6 +19,10 @@ typedef struct {
     SDL_Window *window;
     SDL_Renderer *renderer;
     SDL_Texture *texture;
+    SDL_Texture *scaled;
+    unsigned scaleFactor;
+    bool graphicsMenu;
+    const char *dataDir,*packPath,*lastRenderer;
     SDL_GameController *pad;
     SDL_AudioDeviceID audio;
     bool done,paused,wide,fullscreen,muted,fast,tab,ignorePad,unfocused;
@@ -41,6 +46,9 @@ static void usage(void) {
          "  EarthBound [--rom FILE] [--data-dir DIR] [--import-only]\n"
          "             [--fullscreen] [--wide | --classic] [--mute] [--resume | --title] [--stats]\n"
          "             [--snes-layout] [--import-save FILE] [--export-save NEW_FILE]\n"
+         "             [--textures original|4x|PACK.ebhd] [--dump-tiles NEW_FILE.ebtiles]\n"
+         "  F2 cycles Original, Smooth 4X and an installed HD pack. F3 reloads the pack.\n"
+         "  Drop an .ebhd onto a running game to import it. Captures finish on normal exit.\n"
          "  --import-save replaces all three slots after verification and backs up existing SRAM.\n"
          "  --export-save creates a new .srm without overwriting anything.\n"
          "  Arrows to move, X to confirm, Z to cancel, Enter to start, Esc to pause.\n"
@@ -48,13 +56,19 @@ static void usage(void) {
          "  Hold RT for 3x speed. F4 swaps between Xbox labels and SNES button positions.");
 }
 
-static char *browse(void) {
+static char *pick_file(bool textures) {
     /* Pass literal arguments, never a shell command. Read the selected path
      * as a single line, preserving spaces and non-ASCII characters. */
     char *zenity[]={"zenity","--file-selection","--title=Choose your US EarthBound cartridge",
         "--file-filter=SNES cartridges | *.smc *.sfc *.SMC *.SFC","--file-filter=All files | *",NULL};
     char *kdialog[]={"kdialog","--getopenfilename",".","*.smc *.sfc *.SMC *.SFC|SNES cartridges",
         "--title","Choose your US EarthBound cartridge",NULL};
+    if (textures) {
+        zenity[2]="--title=Choose an EarthBound HD texture pack";
+        zenity[3]="--file-filter=EarthBound HD | *.ebhd *.EBHD";
+        kdialog[3]="*.ebhd *.EBHD|EarthBound HD";
+        kdialog[5]="Choose an EarthBound HD texture pack";
+    }
     for (int n=0;n<2;n++) {
         char **args=n?kdialog:zenity;
         int output[2];
@@ -83,6 +97,7 @@ static char *browse(void) {
     }
     return NULL;
 }
+static char *browse(void) { return pick_file(false); }
 
 static EbResult local_image(void) {
     EbResult r=eb_cache();
@@ -224,6 +239,7 @@ static void silence(void) {
 static void pause_play(bool paused) {
     if (game.startup && !paused) { game.done=true;return; }
     game.selection=0;
+    game.graphicsMenu=false;
     game.paused=paused;
     game.held=game.pressed=game.padHeld=game.padPressed=0;
     game.ignorePad=true;
@@ -263,9 +279,97 @@ static void layout(void) {
     notify(game.positions?"SNES POSITIONS":"XBOX LABELS");
 }
 
-enum { RESUME,SAVE,LOAD,DISPLAY,SCREEN,MUTE,PAD_LAYOUT,EXIT_GAME,MENU_COUNT };
-enum { MENU_TOP=40,MENU_GAP=18,MENU_HEIGHT=16 };
+enum { RESUME,SAVE,LOAD,DISPLAY,GRAPHICS,SCREEN,MUTE,PAD_LAYOUT,EXIT_GAME,MENU_COUNT };
+enum { ART_ORIGINAL,ART_SMOOTH,ART_PACK,ART_IMPORT,ART_RELOAD,ART_BACK,ART_COUNT };
+enum { MENU_TOP=35,MENU_GAP=17,MENU_HEIGHT=15,ART_TOP=58,ART_GAP=21,ART_HEIGHT=18 };
+
+static const char *art_name(void) {
+    if (eb_graphics==EB_SMOOTH) return "SMOOTH 4X";
+    if (eb_graphics==EB_CUSTOM)
+        return eb_hd_scale==8 ? "PACK 8X":eb_hd_scale==4 ? "PACK 4X":"PACK 2X";
+    return "ORIGINAL";
+}
+
+static const char *pack_error(HdResult status) {
+    switch (status) {
+        case HD_MISSING: return "NO TEXTURE PACK FOUND";
+        case HD_NO_MEMORY: return "NOT ENOUGH MEMORY FOR PACK";
+        case HD_IO: return "CANNOT OPEN OR INSTALL PACK";
+        default: return "INVALID EARTHBOUND TEXTURE PACK";
+    }
+}
+
+static HdResult load_pack(void) {
+    if (game.packPath) return eb_hd_load(game.packPath,false);
+    if (!game.dataDir) return HD_MISSING;
+    char path[PATH_MAX];
+    if (snprintf(path,sizeof path,"%s/" EB_PACK,game.dataDir)>=(int)sizeof path) return HD_IO;
+    HdResult r=eb_hd_load(path,false);
+    if (r==HD_MISSING) {
+        char *base=SDL_GetBasePath();
+        if (base && snprintf(path,sizeof path,"%s" EB_PACK,base)<(int)sizeof path)
+            r=eb_hd_load(path,false);
+        SDL_free(base);
+    }
+    return r;
+}
+
+static void choose_art(EbGraphics mode) {
+    if (!eb_hd_select(mode)) { notify("IMPORT A PACK FIRST");return; }
+    if (!game.startup && eb_frames) platform_render_frame(NULL);
+    notify(art_name());
+    if (game.dataDir && !game.packPath && !eb_store_graphics(mode))
+        notify("CANNOT SAVE GRAPHICS SETTING");
+}
+
+static void apply_pack(const char *path) {
+    HdResult result=path ? eb_hd_load(path,true):load_pack();
+    if (result!=HD_OK) {
+        fprintf(stderr,"%s\n",pack_error(result));
+        notify(pack_error(result));
+        return;
+    }
+    if (path) game.packPath=NULL;
+    choose_art(EB_CUSTOM);
+    fprintf(stderr,"Texture pack loaded: %uX, %u tiles\n",eb_hd_scale,eb_hd_count);
+    if (game.graphicsMenu) game.selection=ART_PACK;
+}
+
+static void cycle_art(void) {
+    if (eb_graphics==EB_ORIGINAL) choose_art(EB_SMOOTH);
+    else if (eb_graphics==EB_SMOOTH && eb_hd_count) choose_art(EB_CUSTOM);
+    else choose_art(EB_ORIGINAL);
+}
+
+static void leave_art(void) {
+    game.graphicsMenu=false;
+    game.selection=GRAPHICS;
+}
+
+static void go_back(void) {
+    if (game.graphicsMenu) leave_art();
+    else pause_play(!game.paused);
+}
+
+static void select_art(void) {
+    switch (game.selection) {
+        case ART_ORIGINAL: choose_art(EB_ORIGINAL);break;
+        case ART_SMOOTH: choose_art(EB_SMOOTH);break;
+        case ART_PACK: choose_art(EB_CUSTOM);break;
+        case ART_IMPORT: {
+            char *path=pick_file(true);
+            if (!path) notify("DROP AN .EBHD ONTO THE GAME");
+            else if (*path) apply_pack(path);
+            free(path);
+            break;
+        }
+        case ART_RELOAD: apply_pack(NULL);break;
+        case ART_BACK: leave_art();break;
+    }
+}
+
 static void select_item(void) {
+    if (game.graphicsMenu) { select_art();return; }
     if (game.startup) {
         if (game.selection==2) { game.done=true; return; }
         if (game.selection==0 && !eb_snapshot(true,true)) {
@@ -282,6 +386,7 @@ static void select_item(void) {
         case SAVE: snapshot(false);break;
         case LOAD: snapshot(true);break;
         case DISPLAY: game.wide=!game.wide;break;
+        case GRAPHICS: game.graphicsMenu=true;game.selection=(int)eb_graphics;break;
         case SCREEN: fullscreen(!game.fullscreen);break;
         case MUTE: toggle_mute();break;
         case PAD_LAYOUT: layout();break;
@@ -294,12 +399,12 @@ static void draw_menu(void) {
     box(r,77,11,198,202,0x030617);
     box(r,77,9,198,202,0x394362);
     box(r,78,10,196,200,NIGHT);
-    centered(r,176,21,"PAUSED",2,GOLD);
+    centered(r,176,16,"PAUSED",2,GOLD);
     const char *titles[MENU_COUNT]={
-        "RESUME","QUICK SAVE","QUICK LOAD","VIEW","FULLSCREEN","SOUND","GAMEPAD","QUIT"
+        "RESUME","QUICK SAVE","QUICK LOAD","VIEW","GRAPHICS","FULLSCREEN","SOUND","GAMEPAD","QUIT"
     };
     const char *notes[MENU_COUNT]={
-        "ESC","F5","F8",game.wide?"16:9":"4:3",game.fullscreen?"ON":"OFF",game.muted?"OFF":"ON",game.positions?"SNES":"XBOX",""
+        "ESC","F5","F8",game.wide?"16:9":"4:3",art_name(),game.fullscreen?"ON":"OFF",game.muted?"OFF":"ON",game.positions?"SNES":"XBOX",""
     };
     for (int i=0;i<MENU_COUNT;i++) {
         int y=MENU_TOP+i*MENU_GAP;
@@ -327,6 +432,73 @@ static void draw_startup(void) {
     }
 }
 
+static void draw_art(void) {
+    SDL_Renderer *r=game.renderer;
+    box(r,65,12,222,197,0x394362);
+    box(r,66,13,220,195,NIGHT);
+    centered(r,176,23,"GRAPHICS",2,GOLD);
+    char summary[48]="IMPORT AN .EBHD TO USE A PACK";
+    if (eb_hd_count) snprintf(summary,sizeof summary,"%uX HD PACK   %u TILES",eb_hd_scale,eb_hd_count);
+    centered(r,176,43,summary,1,LILAC);
+    const char *names[]={"ORIGINAL","SMOOTH 4X","CUSTOM PACK","IMPORT PACK","RELOAD PACK","BACK"};
+    for (int i=0;i<ART_COUNT;i++) {
+        int y=ART_TOP+i*ART_GAP;
+        bool current=i==game.selection;
+        box(r,82,y,188,ART_HEIGHT,current?MINT:PLUM);
+        label(r,98,y+6,names[i],1,current?NIGHT:i==ART_PACK && !eb_hd_count ? LILAC:WHITE);
+        if (current) label(r,87,y+6,">",1,NIGHT);
+        if (i==(int)eb_graphics) label(r,224,y+6,"ACTIVE",1,current?NIGHT:GOLD);
+        if (i==ART_RELOAD) label(r,248,y+6,"F3",1,current?NIGHT:LILAC);
+    }
+    centered(r,176,190,"F2 SWITCHES GRAPHICS",1,LILAC);
+}
+
+static bool scaled_copy(unsigned s, const uint16_t *pixels,SDL_Rect src,SDL_Rect dst) {
+    if (!game.scaled || game.scaleFactor!=s) {
+        SDL_DestroyTexture(game.scaled);
+        game.scaled=SDL_CreateTexture(game.renderer,SDL_PIXELFORMAT_RGB565,
+            SDL_TEXTUREACCESS_STREAMING,EB_WIDTH*s,EB_HEIGHT*s);
+        if (!game.scaled) return false;
+        game.scaleFactor=s;
+        SDL_SetTextureScaleMode(game.scaled,SDL_ScaleModeNearest);
+    }
+    src.x*=s;src.w*=s;src.h*=s;
+    return SDL_UpdateTexture(game.scaled,NULL,pixels,EB_WIDTH*s*sizeof(uint16_t))==0 &&
+           SDL_RenderCopy(game.renderer,game.scaled,&src,&dst)==0;
+}
+
+static void draw_game(SDL_Rect src,SDL_Rect dst,int height) {
+    const char *path="Original";
+    bool ok=false;
+    if (eb_graphics==EB_CUSTOM) {
+        ok=scaled_copy(eb_hd_scale,eb_hd_pixels,src,dst);
+        path=art_name();
+    } else {
+        SDL_UpdateTexture(game.texture,NULL,eb_pixels,sizeof eb_pixels[0]);
+        if (eb_graphics==EB_SMOOTH) {
+            ok=draw_filter(game.renderer,game.texture,src,dst,height);
+            path="Smooth 4X (OpenGL shader)";
+            if (!ok) {
+                path="Smooth 4X (software)";
+                ok=scaled_copy(4,eb_smooth4x(&eb_pixels[0][0]),src,dst);
+            }
+        } else ok=SDL_RenderCopy(game.renderer,game.texture,&src,&dst)==0;
+    }
+    if (!ok && eb_graphics!=EB_ORIGINAL) {
+        fprintf(stderr,"HD display failed: %s\n",SDL_GetError());
+        eb_hd_select(EB_ORIGINAL);
+        platform_render_frame(NULL);
+        SDL_UpdateTexture(game.texture,NULL,eb_pixels,sizeof eb_pixels[0]);
+        SDL_RenderCopy(game.renderer,game.texture,&src,&dst);
+        notify("HD UNAVAILABLE. USING ORIGINAL");
+        path="Original fallback";
+    }
+    if (game.stats && path!=game.lastRenderer) {
+        fprintf(stderr,"Graphics: %s\n",path);
+        game.lastRenderer=path;
+    }
+}
+
 static void draw(void) {
     SDL_Renderer *r=game.renderer;
     int w,h;
@@ -339,13 +511,13 @@ static void draw(void) {
     if (rh>h) { rh=h; rw=h*a/b; }
     SDL_Rect dst={(w-rw)/2,(h-rh)/2,rw,rh};
     ink(r,0x050713,255); SDL_RenderClear(r);
-    SDL_UpdateTexture(game.texture,NULL,eb_pixels,sizeof eb_pixels[0]);
-    SDL_RenderCopy(r,game.texture,&src,&dst);
+    if (!game.startup) draw_game(src,dst,h);
     if (game.paused) {
         ink(r,NIGHT,145); SDL_RenderFillRect(r,NULL);
     }
     overlay_begin();
     if (game.startup) draw_startup();
+    else if (game.graphicsMenu) draw_art();
     else if (game.paused) draw_menu();
     if (game.status && SDL_GetTicks64()<game.expires) {
         int width=(int)strlen(game.status)*6+16;
@@ -379,7 +551,7 @@ static unsigned key_bit(SDL_Keycode key) {
 }
 
 static void change_selection(int delta) {
-    int count=game.startup?3:MENU_COUNT;
+    int count=game.startup?3:game.graphicsMenu?ART_COUNT:MENU_COUNT;
     game.selection=(game.selection+count+delta)%count;
 }
 
@@ -392,7 +564,9 @@ static void keyboard(SDL_KeyboardEvent ev) {
         return;
     }
     if (ev.repeat) return;
-    if (k==SDLK_ESCAPE) pause_play(!game.paused);
+    if (k==SDLK_ESCAPE) go_back();
+    else if (!game.startup && k==SDLK_F2) cycle_art();
+    else if (!game.startup && k==SDLK_F3) apply_pack(NULL);
     else if (k==SDLK_p) toggle_pause();
     else if (k==SDLK_F11 || (k==SDLK_RETURN && (ev.keysym.mod&KMOD_ALT))) fullscreen(!game.fullscreen);
     else if (!game.startup && (k==SDLK_F5 || k==SDLK_F6)) snapshot(false);
@@ -401,10 +575,10 @@ static void keyboard(SDL_KeyboardEvent ev) {
     else if (k==SDLK_F4) layout();
     else if (k==SDLK_F9) {game.wide=!game.wide;notify(game.wide?"WIDE 16:9":"CLASSIC 4:3");}
     else if (game.paused) {
-        if (bit==PAD_B) pause_play(false);
+        if (bit==PAD_B) go_back();
         else if (bit==PAD_UP || bit==PAD_DOWN) change_selection(bit==PAD_UP?-1:1);
         else if (bit==PAD_A || bit==PAD_START || ((bit==PAD_LEFT || bit==PAD_RIGHT) &&
-            game.selection>=DISPLAY && game.selection<=PAD_LAYOUT)) select_item();
+            !game.graphicsMenu && game.selection>=DISPLAY && game.selection<=PAD_LAYOUT)) select_item();
     } else if (k==SDLK_TAB) { game.tab=true;silence(); }
     else { game.held|=bit; game.pressed|=bit; }
 }
@@ -479,11 +653,11 @@ static void controller(void) {
     game.padHeld=current;
     game.padFast=turbo && !game.paused;
     if (game.paused) {
-        if (edge&PAD_B) pause_play(false);
+        if (edge&PAD_B) go_back();
         else if (edge&PAD_UP) change_selection(-1);
         else if (edge&PAD_DOWN) change_selection(1);
         else if ((edge&(PAD_A|PAD_START)) || ((edge&(PAD_LEFT|PAD_RIGHT)) &&
-                 game.selection>=DISPLAY && game.selection<=PAD_LAYOUT)) select_item();
+                 !game.graphicsMenu && game.selection>=DISPLAY && game.selection<=PAD_LAYOUT)) select_item();
     }
 }
 
@@ -517,13 +691,24 @@ static void dispatch(SDL_Event ev) {
             coords(&x,&y);
             int top=game.startup?124:MENU_TOP, spacing=game.startup?26:MENU_GAP;
             int count=game.startup?3:MENU_COUNT, height=game.startup?21:MENU_HEIGHT;
-            if (x>=89 && x<263 && y>=top && y<top+spacing*count && (y-top)%spacing<height) {
+            int left=89;
+            if (game.graphicsMenu) {
+                top=ART_TOP;spacing=ART_GAP;count=ART_COUNT;height=ART_HEIGHT;left=82;
+            }
+            if (x>=left && x<352-left && y>=top && y<top+spacing*count && (y-top)%spacing<height) {
                 game.selection=(y-top)/spacing;
                 if (click) select_item();
             }
             break;
         }
-        case SDL_DROPFILE: case SDL_DROPTEXT: SDL_free(ev.drop.file);break;
+        case SDL_DROPFILE: {
+            const char *extension=strrchr(ev.drop.file,'.');
+            if (extension && !SDL_strcasecmp(extension,".ebhd")) apply_pack(ev.drop.file);
+            else notify("DROP AN .EBHD TEXTURE PACK");
+            SDL_free(ev.drop.file);
+            break;
+        }
+        case SDL_DROPTEXT: SDL_free(ev.drop.file);break;
     }
 }
 
@@ -623,11 +808,14 @@ static int failure(const char *reason) {
 
 int main(int argc,char **argv) {
     const char *rom=NULL,*dir=NULL,*save_in=NULL,*save_out=NULL;
+    const char *textures=NULL,*capture=NULL;
     bool only=false,resume=false,full=false,title=false;
     for (int i=1;i<argc;i++) {
         const char *arg=argv[i];
         if (!strcmp(arg,"-h") || !strcmp(arg,"--help")) {usage();return 0;}
         else if (!strcmp(arg,"--data-dir") && i+1<argc) dir=argv[++i];
+        else if (!strcmp(arg,"--textures") && i+1<argc) textures=argv[++i];
+        else if (!strcmp(arg,"--dump-tiles") && i+1<argc) capture=argv[++i];
         else if (!strcmp(arg,"--rom") && i+1<argc) rom=argv[++i];
         else if (!strcmp(arg,"--import-save") && i+1<argc) save_in=argv[++i];
         else if (!strcmp(arg,"--export-save") && i+1<argc) save_out=argv[++i];
@@ -657,6 +845,22 @@ int main(int argc,char **argv) {
     }
     if (!eb_set_folder(dir)) return failure("Data folder is inaccessible or in use.");
     fprintf(stderr,"Data folder: %s\n",dir);
+    if (capture && only) return failure("Use --dump-tiles during play.");
+    game.dataDir=dir;
+    EbGraphics initial=EB_ORIGINAL;
+    if (textures) {
+        if (!strcmp(textures,"4x")) initial=EB_SMOOTH;
+        else if (strcmp(textures,"original")) { game.packPath=textures;initial=EB_CUSTOM; }
+    } else initial=(EbGraphics)eb_graphics_preference();
+    if (!only || game.packPath) {
+        HdResult art=load_pack();
+        if (art!=HD_OK && game.packPath) return failure(pack_error(art));
+        if (art!=HD_OK && (initial==EB_CUSTOM || art!=HD_MISSING)) {
+            fprintf(stderr,"%s\n",pack_error(art));
+            notify(pack_error(art));
+        }
+        if (!eb_hd_select(initial)) eb_hd_select(EB_ORIGINAL);
+    }
     EbResult result=rom ? eb_import_path(rom):local_image();
     if (result!=EB_OK && (rom || only)) return failure(eb_message(result));
     if (!only && !setup_video()) return failure(SDL_GetError());
@@ -671,6 +875,7 @@ int main(int argc,char **argv) {
     if (save_out && !export_save(save_out)) return failure("Could not export SRAM. Choose a writable new file.");
     bool ok=true;
     if (!only) {
+        if (capture && !eb_hd_capture(capture)) return failure("Cannot create tile capture. Choose a new writable file.");
         if (full) fullscreen(true);
         setup_sound();
         if (resume) notify(eb_snapshot(true,true)?"RESUMED":"NO SUSPEND SAVE");
@@ -682,11 +887,20 @@ int main(int argc,char **argv) {
         }
         if (game.pad) SDL_GameControllerClose(game.pad);
         if (game.audio) SDL_CloseAudioDevice(game.audio);
+        if (capture) {
+            unsigned count=0;
+            bool full=false;
+            if (!eb_hd_finish(&count,&full)) { failure("Could not write tile capture.");ok=false; }
+            else fprintf(stderr,"Captured %u tiles%s\n",count,full?" (limit reached)":"");
+        }
+        close_filter();
+        SDL_DestroyTexture(game.scaled);
         SDL_DestroyTexture(game.texture);
         SDL_DestroyRenderer(game.renderer);
         SDL_DestroyWindow(game.window);
         SDL_Quit();
     }
+    eb_hd_close();
     eb_sound_stop();
     return ok?0:1;
 }

@@ -9,6 +9,7 @@ option(EB_BUILD_TESTS "Build local verification tools" ON)
 option(EB_PLAYER "Build the application" ON)
 option(EB_STATIC_SDL "Use a static SDL2 build for the portable package" OFF)
 option(EB_SANITIZE "Enable address and undefined behaviour checks" OFF)
+option(EB_SOURCE_INDEX "Compile the unmodified recovered source for line-number indexing" OFF)
 set(GAME "${CMAKE_CURRENT_SOURCE_DIR}/upstream/earthbound/src" CACHE PATH "Root of the reconstructed C game source")
 set(TAMP "${GAME}/vendor/tamp/tamp/_c_src")
 set(APU "${GAME}/vendor/lakesnes/snes")
@@ -28,21 +29,38 @@ endif()
 file(GLOB GAME_SOURCES CONFIGURE_DEPENDS
   "${GAME}/core/*.c" "${GAME}/entity/*.c" "${GAME}/intro/*.c"
   "${GAME}/game/*.c" "${GAME}/data/*.c" "${GAME}/snes/*.c")
+if(EB_SOURCE_INDEX)
+  if(EB_PLAYER)
+    message(FATAL_ERROR "The source index target requires EB_PLAYER=OFF.")
+  endif()
+else()
+  set(PPU_SOURCE "${GAME}/snes/ppu_render.c")
+  set(PPU_OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/ppu_render_hd.c")
+  list(REMOVE_ITEM GAME_SOURCES "${PPU_SOURCE}")
+  list(APPEND GAME_SOURCES "${PPU_OUTPUT}")
+  add_custom_command(OUTPUT "${PPU_OUTPUT}"
+    COMMAND "${CMAKE_COMMAND}" "-DSOURCE=${PPU_SOURCE}" "-DOUTPUT=${PPU_OUTPUT}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/native/ppu.cmake"
+    DEPENDS "${PPU_SOURCE}" native/ppu.cmake VERBATIM)
+endif()
 add_library(earthbound STATIC
   ${GAME_SOURCES} "${GAME}/game_main.c" "${GAME}/platform/platform_render.c"
   "${APU}/apu.c" "${APU}/dsp.c" "${APU}/spc.c" "${APU}/statehandler.c"
   "${TAMP}/tamp/common.c" "${TAMP}/tamp/compressor.c" "${TAMP}/tamp/decompressor.c"
   native/layout/registry.c native/import.c native/hallz.c native/storage.c native/player.c
-  third_party/sha256/sha-256.c)
+  native/hd.c native/smooth.c third_party/sha256/sha-256.c)
 target_include_directories(earthbound PUBLIC native native/layout "${GAME}" "${GAME}/include"
     "${APU}" "${TAMP}" third_party/sha256)
 target_compile_definitions(earthbound PUBLIC USA=1 EB_ENABLE_AUDIO=1 EB_POWER_OFF_TO_TITLE=1
    EB_PIXEL_GREEN_LSB=1 EB_PIXEL_RGB565=1 EB_VIEWPORT_WIDTH=${EB_WIDTH} EB_VIEWPORT_HEIGHT=${EB_HEIGHT})
 target_link_libraries(earthbound PUBLIC m)
-set_source_files_properties(native/import.c native/hallz.c native/storage.c native/player.c
+set_source_files_properties(native/import.c native/hallz.c native/storage.c native/player.c native/hd.c native/smooth.c
     PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra;-Werror")
 
 if(EB_BUILD_TESTS)
+  add_executable(eb-hd-test tests/hd.c)
+  target_link_libraries(eb-hd-test PRIVATE earthbound)
+  target_compile_options(eb-hd-test PRIVATE -Wall -Wextra -Werror)
   add_executable(eb-import-test tests/import.c)
   target_link_libraries(eb-import-test PRIVATE earthbound)
   add_executable(eb-check tests/check.c)
@@ -65,6 +83,9 @@ if(EB_PLAYER)
     endif()
     target_link_libraries(EarthBound PRIVATE earthbound ${EB_SDL})
     if(EB_BUILD_TESTS)
+      add_executable(eb-shader-test tests/shader.c)
+      target_link_libraries(eb-shader-test PRIVATE earthbound ${EB_SDL})
+      target_compile_options(eb-shader-test PRIVATE -Wall -Wextra -Werror)
       add_executable(eb-controller-test tests/controller.c)
       target_link_libraries(eb-controller-test PRIVATE earthbound ${EB_SDL})
       target_compile_options(eb-controller-test PRIVATE -Wall -Wextra -Werror)

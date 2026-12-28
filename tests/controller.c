@@ -108,6 +108,18 @@ static void exercise(unsigned product,const char *name) {
     axis(SDL_CONTROLLER_AXIS_TRIGGERRIGHT,30000); VERIFY(game.padFast);
     axis(SDL_CONTROLLER_AXIS_TRIGGERRIGHT,-32768); VERIFY(!game.padFast);
     tap_button(SDL_CONTROLLER_BUTTON_RIGHTSTICK); VERIFY(game.paused);
+    for (int j=0;j<GRAPHICS;j++) tap_button(SDL_CONTROLLER_BUTTON_DPAD_DOWN);
+    tap_button(SDL_CONTROLLER_BUTTON_A);
+    VERIFY(game.graphicsMenu && game.selection==ART_ORIGINAL);
+    tap_button(SDL_CONTROLLER_BUTTON_DPAD_DOWN);
+    tap_button(SDL_CONTROLLER_BUTTON_A);
+    VERIFY(game.graphicsMenu && eb_graphics==EB_SMOOTH);
+    tap_button(SDL_CONTROLLER_BUTTON_DPAD_UP);
+    tap_button(SDL_CONTROLLER_BUTTON_A);
+    VERIFY(eb_graphics==EB_ORIGINAL);
+    tap_button(SDL_CONTROLLER_BUTTON_B);
+    VERIFY(!game.graphicsMenu && game.selection==GRAPHICS && game.paused);
+    for (int j=0;j<GRAPHICS;j++) tap_button(SDL_CONTROLLER_BUTTON_DPAD_UP);
     tap_button(SDL_CONTROLLER_BUTTON_DPAD_UP); VERIFY(game.selection==EXIT_GAME);
     tap_button(SDL_CONTROLLER_BUTTON_DPAD_UP); VERIFY(game.selection==PAD_LAYOUT);
     tap_button(SDL_CONTROLLER_BUTTON_A); VERIFY(game.positions && game.paused);

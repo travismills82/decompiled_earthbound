@@ -1,4 +1,5 @@
 #include "player.h"
+#include "hd.h"
 #include "core/memory.h"
 #include "game/audio.h"
 #include <android/bitmap.h>
@@ -44,6 +45,41 @@ JNIEXPORT jboolean JNICALL JNI_FN(boot)(JNIEnv *env,jclass cls) {
     return booted;
 }
 
+JNIEXPORT jstring JNICALL JNI_FN(smoothShader)(JNIEnv *env,jclass cls) {
+    (void)cls;
+    return (*env)->NewStringUTF(env,eb_smooth_shader);
+}
+
+JNIEXPORT jstring JNICALL JNI_FN(loadPack)(JNIEnv *env,jclass cls,jstring file,jboolean install) {
+    (void)cls;
+    const char *path=(*env)->GetStringUTFChars(env,file,NULL);
+    if (!path) return NULL;
+    HdResult result=eb_hd_load(path,install);
+    (*env)->ReleaseStringUTFChars(env,file,path);
+    if (result==HD_OK) {
+        LOG("HD pack verified: %uX, %u tiles",eb_hd_scale,eb_hd_count);
+        return NULL;
+    }
+    const char *reason=result==HD_IO ? "Couldn't save the pack. Check free space." :
+        result==HD_MISSING ? "Pack not found." :
+        result==HD_NO_MEMORY ? "Not enough memory for this pack." :
+        "Invalid pack. Choose an EarthBound .ebhd file.";
+    return (*env)->NewStringUTF(env,reason);
+}
+
+JNIEXPORT jint JNICALL JNI_FN(packScale)(JNIEnv *env,jclass cls) {
+    (void)env;(void)cls;return eb_hd_scale;
+}
+JNIEXPORT jint JNICALL JNI_FN(packCount)(JNIEnv *env,jclass cls) {
+    (void)env;(void)cls;return eb_hd_count;
+}
+JNIEXPORT jboolean JNICALL JNI_FN(graphics)(JNIEnv *env,jclass cls,jint mode) {
+    (void)env;(void)cls;
+    if (!eb_hd_select((EbGraphics)mode)) return false;
+    LOG("Graphics: %s",mode==EB_CUSTOM?"Custom pack":mode==EB_SMOOTH?"Smooth 4X":"Original");
+    return true;
+}
+
 JNIEXPORT jint JNICALL JNI_FN(step)(JNIEnv *env,jclass cls,jint pad,jobject bitmap,jshortArray audio,jint speed) {
     (void)cls;
     if (!booted || (speed!=1 && speed!=3) || (*env)->GetArrayLength(env,audio)!=2*EB_SAMPLES)
@@ -51,12 +87,18 @@ JNIEXPORT jint JNICALL JNI_FN(step)(JNIEnv *env,jclass cls,jint pad,jobject bitm
     for (int i=0;i<speed;i++) eb_tick((uint16_t)pad);
     void *pixels=NULL;
     AndroidBitmapInfo info;
-    if (AndroidBitmap_getInfo(env,bitmap,&info)!=ANDROID_BITMAP_RESULT_SUCCESS ||
-        info.width!=EB_WIDTH || info.height!=EB_HEIGHT || info.format!=ANDROID_BITMAP_FORMAT_RGB_565 ||
+    if (AndroidBitmap_getInfo(env,bitmap,&info)!=ANDROID_BITMAP_RESULT_SUCCESS) return -1;
+    unsigned scale=eb_graphics==EB_CUSTOM ? eb_hd_scale :
+        (eb_graphics==EB_SMOOTH && info.width==4*EB_WIDTH ? 4:1);
+    const uint16_t *src=eb_graphics==EB_CUSTOM ? eb_hd_pixels :
+        scale==4 ? eb_smooth4x(&eb_pixels[0][0]):&eb_pixels[0][0];
+    size_t stride=EB_WIDTH*scale*sizeof(uint16_t);
+    if (info.width!=EB_WIDTH*scale || info.height!=EB_HEIGHT*scale || info.stride<stride ||
+        info.format!=ANDROID_BITMAP_FORMAT_RGB_565 ||
         AndroidBitmap_lockPixels(env,bitmap,&pixels)!=ANDROID_BITMAP_RESULT_SUCCESS) return -1;
-    if (info.stride==sizeof eb_pixels[0]) memcpy(pixels,eb_pixels,sizeof eb_pixels);
-    else for (int y=0;y<EB_HEIGHT;y++)
-        memcpy((uint8_t*)pixels+info.stride*y,eb_pixels[y],sizeof eb_pixels[y]);
+    if (info.stride==stride) memcpy(pixels,src,stride*info.height);
+    else for (unsigned y=0;y<info.height;y++)
+        memcpy((uint8_t*)pixels+info.stride*y,(const uint8_t *)src+stride*y,stride);
     AndroidBitmap_unlockPixels(env,bitmap);
     (*env)->SetShortArrayRegion(env,audio,0,2*EB_SAMPLES,eb_pcm);
     return eb_save_failed() ? 1 : 0;

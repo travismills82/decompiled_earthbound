@@ -21,7 +21,10 @@ import static org.earthbound.us.GameCanvas.*;
 
 /** Permission-free local player. The document picker is the only external file access. */
 public final class GameActivity extends Activity {
-    private static final int CARTRIDGE=1, LOAD_SRAM=2, EXPORT_SRAM=3, EXPORT_PRIOR=4;
+    private static final int CARTRIDGE=1, LOAD_SRAM=2, EXPORT_SRAM=3, EXPORT_PRIOR=4, LOAD_PACK=5;
+    private static final int MAX_PACK_BYTES=32*1024*1024;
+    private static final String[] GRAPHICS={"Original","Smooth 4X","Custom pack"};
+    private boolean choosingGraphics;
     private static final int WRAP=ViewGroup.LayoutParams.WRAP_CONTENT, MATCH=ViewGroup.LayoutParams.MATCH_PARENT;
     private static final int[] ROTATIONS={ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED,
         ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE,ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT};
@@ -281,6 +284,15 @@ public final class GameActivity extends Activity {
             ui(()->error("Couldn't open the save file. Check storage and keep a copy of your existing saves."));
             return;
         }
+        File pack=new File(getFilesDir(),"textures.ebhd");
+        if (pack.isFile()) {
+            String failure=NativeGame.loadPack(pack.getAbsolutePath(),false);
+            if (failure!=null) notice(failure);
+        }
+        if (!runner.setGraphics(prefs.getInt("graphics",GameRunner.ORIGINAL))) {
+            runner.setGraphics(GameRunner.ORIGINAL);
+            notice("Texture pack unavailable. Using Original.");
+        }
         boolean resume=NativeGame.hasSnapshot(true);
         boolean previous=NativeGame.exportSave(true)!=null;
         ui(()->{
@@ -333,6 +345,7 @@ public final class GameActivity extends Activity {
     }
     void pauseMenu() {
         if (!ready) return;
+        choosingGraphics=false;
         if (active) freeze(true);
         LinearLayout box=sheet(true);
         resizeSheet=this::pauseMenu;
@@ -353,6 +366,7 @@ public final class GameActivity extends Activity {
             prefs.edit().putBoolean("mute",runner.muted).apply();
             pauseMenu();
         });
+        button(box,"Graphics  ·  "+GRAPHICS[runner.graphics],false,this::graphics);
         LinearLayout options=landscape()?row(box):box;
         button(options,"Controls and rotation",false,this::settings);
         button(options,"Manage saves",false,this::manage);
@@ -366,6 +380,62 @@ public final class GameActivity extends Activity {
             else notice("Couldn't suspend. Please make a regular save first.");
         }));
     }
+    private void graphics() {
+        choosingGraphics=true;
+        LinearLayout box=sheet(true);
+        resizeSheet=this::graphics;
+        backAction=this::pauseMenu;
+        text(box,"Graphics",26,GOLD,true);
+        text(box,"Active  ·  "+GRAPHICS[runner.graphics],16,MINT,false);
+        LinearLayout builtIn=row(box);
+        button(builtIn,"Original",runner.graphics==GameRunner.ORIGINAL,()->changeGraphics(GameRunner.ORIGINAL));
+        button(builtIn,"Smooth 4X",runner.graphics==GameRunner.SMOOTH,()->changeGraphics(GameRunner.SMOOTH));
+        text(box,"Smooth 4X softens pixel edges and keeps the original colors.",14,LILAC,false);
+        space(box,landscape()?1:8);
+        if (runner.packCount>0) {
+            button(box,"Custom pack  ·  "+runner.packScale+"×  ·  "+runner.packCount+" tiles",
+                runner.graphics==GameRunner.CUSTOM,()->changeGraphics(GameRunner.CUSTOM));
+        }
+        button(box,"Import pack",false,()->pick(LOAD_PACK));
+        text(box,"Choose a 2×, 4× or 8× EarthBound .ebhd file. Tiles outside the pack keep their original art.",14,LILAC,false);
+        button(box,"Done",false,this::pauseMenu);
+    }
+
+    private void changeGraphics(int mode) {
+        runner.queue.post(()->{
+            if (runner.setGraphics(mode)) {
+                prefs.edit().putInt("graphics",mode).apply();
+                ui(()->{ if (choosingGraphics && !active) graphics(); });
+            } else notice("Import a texture pack first.");
+        });
+    }
+
+    // Copy through a bounded private file. Never allocate a large document on
+    // the UI thread or replace installed artwork until validation succeeds.
+    private String importPack(Uri uri) throws IOException {
+        File temp=File.createTempFile("pack-",".part",getCacheDir());
+        try {
+            try (InputStream in=getContentResolver().openInputStream(uri);
+                 OutputStream out=new FileOutputStream(temp)) {
+                if (in==null) throw new IOException();
+                byte[] block=new byte[32768];
+                int total=0;
+                for (;;) {
+                    int n=in.read(block);
+                    if (n<0) break;
+                    if (n==0) throw new IOException();
+                    if ((total+=n)>MAX_PACK_BYTES) return "Choose a pack no larger than 32 MiB.";
+                    out.write(block,0,n);
+                }
+            }
+            String error=NativeGame.loadPack(temp.getAbsolutePath(),true);
+            if (error!=null) return error;
+            if (!runner.setGraphics(GameRunner.CUSTOM)) return "Couldn't activate this pack.";
+            prefs.edit().putInt("graphics",GameRunner.CUSTOM).apply();
+            return null;
+        } finally { temp.delete(); }
+    }
+
     private void settings() {
         LinearLayout box=sheet(true);
         resizeSheet=this::settings;
@@ -482,6 +552,19 @@ public final class GameActivity extends Activity {
         if (result!=RESULT_OK || data==null || data.getData()==null) return;
         Uri uri=data.getData();
         if (request==CARTRIDGE) loading("Verifying and converting…");
+        if (request==LOAD_PACK) {
+            loading("Checking texture pack…");
+            runner.queue.post(()->{
+                try {
+                    String error=importPack(uri);
+                    notice(error==null ? "Loaded "+runner.packCount+" tiles at "+runner.packScale+"×":error);
+                } catch (IOException | SecurityException ex) {
+                    notice("Couldn't read the pack. Choose a local copy.");
+                }
+                ui(()->{ if (!active && ready) graphics(); });
+            });
+            return;
+        }
         runner.queue.post(()->{
             try {
                 if (request==CARTRIDGE) {

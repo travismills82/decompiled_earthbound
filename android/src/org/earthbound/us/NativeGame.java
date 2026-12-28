@@ -8,6 +8,11 @@ final class NativeGame {
     static native String importGame(byte[] cartridge);
     static native boolean boot();
     static native boolean restart();
+    static native String smoothShader();
+    static native String loadPack(String path, boolean install);
+    static native int packScale();
+    static native int packCount();
+    static native boolean graphics(int mode);
     static native int step(int buttons, Bitmap frame, short[] audio, int speed);
     static native boolean hasSnapshot(boolean automatic);
     static native boolean snapshot(boolean load, boolean automatic);

@@ -14,6 +14,8 @@ import java.util.Locale;
 /** Only this looper accesses the native state, including during app lifecycle changes. */
 final class GameRunner {
     static final String TAG="EarthBound";
+    static final int ORIGINAL=0, SMOOTH=1, CUSTOM=2;
+    volatile int graphics,packScale,packCount;
     private static final int RATE=32040;
     private static final HandlerThread THREAD=new HandlerThread("EarthBound engine",Process.THREAD_PRIORITY_DISPLAY);
     static { THREAD.start(); }
@@ -34,6 +36,14 @@ final class GameRunner {
     GameRunner(GameActivity owner, GameCanvas canvas) {
         this.owner=owner;
         this.canvas=canvas;
+    }
+
+    boolean setGraphics(int mode) {
+        if (!NativeGame.graphics(mode)) return false;
+        packCount=NativeGame.packCount();
+        packScale=NativeGame.packScale();
+        graphics=mode;
+        return true;
     }
 
     private void setupSound() {
@@ -95,8 +105,13 @@ final class GameRunner {
         if (!playing) return;
         int speed=canvas.fastForward() ? 3:1;
         int result;
-        synchronized (canvas.frame) {
-            result=NativeGame.step(canvas.poll(),canvas.frame,audio,speed);
+        try {
+            result=canvas.render(graphics,packScale,audio,speed);
+        } catch (OutOfMemoryError e) {
+            if (graphics==ORIGINAL) throw e;
+            setGraphics(ORIGINAL);
+            owner.notice("Not enough display memory. Switched to Original.");
+            result=canvas.render(ORIGINAL,0,audio,speed);
         }
         if (result<0) {
             playing=false;
