@@ -9,7 +9,7 @@ EarthBound is the work of its original developers and rights holders. This is an
 * **[travismills82/decompiled_secret_of_mana](https://github.com/travismills82/decompiled_secret_of_mana)** provided the project model for a native player with a one-time cartridge import, separate saves and platform builds. Its [texture guide](https://github.com/travismills82/decompiled_secret_of_mana/blob/main/docs/TEXTURES.md) inspired the graphics menu, indexed sheets and pack editing workflow.
 * **[Scale2x](https://github.com/amadvance/scale2x)** describes the [pixel selection rules for Scale2x and Scale4x](https://www.scale2x.it/algorithm). This port implements them in a shared GPU shader, a C fallback and an optional Python sheet filter.
 
-This repository adds the Android app, JNI bridge, Linux player, Xbox and touch controls, runtime cartridge conversion, HD tile compositor, texture tools, save management, build scripts, source browser and tests. The reconstruction is community work. The original studio source and development history are unavailable.
+This repository adds the Android app, JNI bridge, Linux player, Xbox and touch controls, runtime cartridge conversion, HD tile compositor, Postcard 8× generator, texture tools, save management, build scripts, source browser and tests. The Postcard linework, tile detail rules and pack encoder run locally against the player’s own imported graphics. The reconstruction is community work. The original studio source and development history are unavailable.
 
 ## Libraries
 

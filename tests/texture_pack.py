@@ -27,6 +27,16 @@ def fixtures(folder):
                 slot = tx.ANY
             edits[tx.Tile(layer,bpp,slot,source)] = replacement
         tx.write(folder/f'fixture{scale}.ebhd',scale,edits)
+    tx.write(folder/'compact.ebhd',8,edits,compact=True)
+    assert tx.read(folder/'compact.ebhd') == (8,edits)
+    # Place all of the matching tiles beyond the old byte limit. The
+    # renderer must read the late records while retaining a small index.
+    def large():
+        for i in range(1,8101):
+            yield tx.Tile(1,8,tx.ANY,i.to_bytes(64,'little')),bytes(4096)
+        yield from edits.items()
+    tx.write_records(folder/'large.ebhd',8,large())
+    assert (folder/'large.ebhd').stat().st_size > 32*1024*1024
     blob = (folder/'fixture2.ebhd').read_bytes()
     head = tx.HEADER.size
     step = tx.KEY.size+256
@@ -37,10 +47,27 @@ def fixtures(folder):
         data[20:24] = zlib.crc32(data[head:]).to_bytes(4,'little')
         return data
 
+    compact = (folder/'compact.ebhd').read_bytes()
+    def corrupt(offset, value):
+        data = bytearray(compact)
+        data[offset:offset+len(value)] = value
+        data[20:24] = zlib.crc32(data[head:]).to_bytes(4,'little')
+        return data
+
+    # The first compact cell contains 64 identical, fully clear rows.
+    start = head+tx.KEY.size
+    assert compact[start:start+2] == bytes((12,0))
+    duplicate = compact[head:start+14]*2
+    duplicate = tx.HEADER.pack(tx.COMPACT,8,0,head,2,len(duplicate),
+                               zlib.crc32(duplicate),bytes(8)) + duplicate
     for i, invalid in enumerate([
             b'not a pack', blob[:-1], blob+b'!', change(8,b'\x03'),
             blob[:-1]+bytes([blob[-1]^1]), change(head+step,blob[head:head+step]),
-            change(head+tx.KEY.size,b'\x10'), change(head,b'\x05'), change(24,b'\x01')]):
+            change(head+tx.KEY.size,b'\x10'), change(head,b'\x05'), change(24,b'\x01'),
+            corrupt(8,b'\x04'), corrupt(9,b'\x02'), corrupt(start,b'\0\0'),
+            corrupt(start+2,b'\0'), corrupt(start+2,b'\x03'), corrupt(start+10,b'\x01'),
+            corrupt(start,b'\x01\x10'), duplicate, compact[:-1]+bytes([compact[-1]^1]),
+            corrupt(12,(tx.MAX_TILES+1).to_bytes(4,'little'))]):
         path = folder/f'bad{i}.ebhd'
         path.write_bytes(invalid)
         try:
@@ -63,6 +90,25 @@ def test(folder, binary):
     sp.run([binary.resolve(),folder],check=True)
     supplied = folder/'fixture8.ebhd'
     assert (folder/'profile/textures.ebhd').read_bytes() == supplied.read_bytes()
+    # Independent compressed and raw paths for 2, 4 and 8 bits per pixel.
+    compact = folder/'compact.ebhd'
+    for bpp in (2,4,8):
+        value = bytes(((y//5)+(x//21)) % (1<<bpp) for y in range(64) for x in range(64))
+        packed = tx.pack_rows(value,bpp)
+        assert 8 < len(packed) < 4096 and tx.unpack_rows(packed,bpp) == value
+    large_capture = folder/'capture-large.ebtiles'
+    assert large_capture.stat().st_size > 32*1024*1024
+    assert '65,540 tiles' in cli('inspect',large_capture)
+    assert '8,108 tiles' in cli('inspect',folder/'large.ebhd')
+    assert 'EBHD2' in cli('inspect',compact)
+    marked = folder/'marked.ebhd'
+    tx.write(marked,8,tx.read(compact)[1],compact=True,flags=1)
+    cli('export',marked,folder/'compact-art')
+    rebuilt = folder/'rebuilt.ebhd'
+    cli('build',folder/'compact-art',rebuilt,'--include-unchanged')
+    assert tx.read(rebuilt) == tx.read(marked) and 'Postcard fallback' in cli('inspect',rebuilt)
+    cli('merge',rebuilt,supplied,marked,'--force')
+    assert tx.read(rebuilt) == tx.read(marked) and 'Postcard fallback' in cli('inspect',rebuilt)
     capture = folder/'capture.ebtiles'
     assert tx.read(capture)[0] == 0
     assert 'sprites' in cli('inspect',capture)
@@ -113,6 +159,8 @@ def test(folder, binary):
     cli('export',capture,folder/'smooth','--smooth','--set','sprites')
     cli('build',folder/'smooth',other,'--force','--include-unchanged')
     assert all(k.layer == 4 and k.slot == tx.ANY for k in tx.read(other)[1])
+    cli('build',art,other,'--force','--compact',ok=False)
+    print('PASS compact pack, mixed format merge, large capture and late tile reads')
     print('PASS indexed sheet editing, round trip, CRC, invalid reload, merging, palette and scale checks')
 
 

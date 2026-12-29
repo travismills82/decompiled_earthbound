@@ -48,13 +48,13 @@ add_library(earthbound STATIC
   "${APU}/apu.c" "${APU}/dsp.c" "${APU}/spc.c" "${APU}/statehandler.c"
   "${TAMP}/tamp/common.c" "${TAMP}/tamp/compressor.c" "${TAMP}/tamp/decompressor.c"
   native/layout/registry.c native/import.c native/hallz.c native/storage.c native/player.c
-  native/hd.c native/smooth.c third_party/sha256/sha-256.c)
+  native/hd.c native/postcard.c native/smooth.c third_party/sha256/sha-256.c)
 target_include_directories(earthbound PUBLIC native native/layout "${GAME}" "${GAME}/include"
     "${APU}" "${TAMP}" third_party/sha256)
 target_compile_definitions(earthbound PUBLIC USA=1 EB_ENABLE_AUDIO=1 EB_POWER_OFF_TO_TITLE=1
    EB_PIXEL_GREEN_LSB=1 EB_PIXEL_RGB565=1 EB_VIEWPORT_WIDTH=${EB_WIDTH} EB_VIEWPORT_HEIGHT=${EB_HEIGHT})
 target_link_libraries(earthbound PUBLIC m)
-set_source_files_properties(native/import.c native/hallz.c native/storage.c native/player.c native/hd.c native/smooth.c
+set_source_files_properties(native/import.c native/hallz.c native/storage.c native/player.c native/hd.c native/postcard.c native/smooth.c
     PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra;-Werror")
 
 if(EB_BUILD_TESTS)

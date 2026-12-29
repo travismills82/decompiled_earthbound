@@ -22,9 +22,12 @@ import static org.earthbound.us.GameCanvas.*;
 /** Permission-free local player. The document picker is the only external file access. */
 public final class GameActivity extends Activity {
     private static final int CARTRIDGE=1, LOAD_SRAM=2, EXPORT_SRAM=3, EXPORT_PRIOR=4, LOAD_PACK=5;
-    private static final int MAX_PACK_BYTES=32*1024*1024;
-    private static final String[] GRAPHICS={"Original","Smooth 4X","Custom pack"};
-    private boolean choosingGraphics;
+    private static final long MAX_PACK_BYTES=32L+262144L*(68+2+4096);
+    private static final String[] GRAPHICS={"Original","Smooth 4X","Custom pack","Postcard 8×"};
+    private boolean graphicsFromOptions,inPauseMenu,capturePad;
+    private int capturing=-1;
+    private ControlMap bindings;
+    private final java.util.HashSet<Integer> heldKeys=new java.util.HashSet<>();
     private static final int WRAP=ViewGroup.LayoutParams.WRAP_CONTENT, MATCH=ViewGroup.LayoutParams.MATCH_PARENT;
     private static final int[] ROTATIONS={ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED,
         ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE,ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT};
@@ -61,14 +64,15 @@ public final class GameActivity extends Activity {
         super.onCreate(saved);
         prefs=getSharedPreferences("player",MODE_PRIVATE);
         deckMode=prefs.getInt("deck",prefs.getBoolean("touch",true)?0:2);
-        pad=new Gamepad(this,prefs.getBoolean("positions",false));
+        bindings=new ControlMap(prefs.getBoolean("positions",false),prefs.getString("buttons",null),prefs.getString("keys",null));
+        pad=new Gamepad(this);
         wide=prefs.getBoolean("wide",false);
         haptics=prefs.getBoolean("haptic",true);
         rotation=prefs.getInt("rotation",0);
         if (rotation!=0) setRequestedOrientation(ROTATIONS[rotation]);
         root=new FrameLayout(this);
         root.setBackgroundColor(NIGHT);
-        canvas=new GameCanvas(this);
+        canvas=new GameCanvas(this,prefs);
         canvas.appearance(showTouch(),wide);
         runner=new GameRunner(this,canvas);
         runner.muted=prefs.getBoolean("mute",false);
@@ -148,6 +152,8 @@ public final class GameActivity extends Activity {
 
     private int dp(int n) { return Math.round(getResources().getDisplayMetrics().density*n); }
     private void clearSheet() {
+        capturing=-1;
+        inPauseMenu=false;
         menuButtons.clear();
         cursor=-1;
         if (root.getChildCount()>1) root.removeViews(1,root.getChildCount()-1);
@@ -196,6 +202,7 @@ public final class GameActivity extends Activity {
     private void space(LinearLayout box,int height) {
         box.addView(new Space(this),new LinearLayout.LayoutParams(1,dp(height)));
     }
+    private boolean captureGrid() { return capturing>=0 && capturePad; }
     private android.widget.Button button(LinearLayout box,String label,boolean main,Runnable action) {
         android.widget.Button b=new android.widget.Button(this);
         b.setAllCaps(false);
@@ -212,7 +219,7 @@ public final class GameActivity extends Activity {
         b.setBackground(new android.graphics.drawable.RippleDrawable(
             android.content.res.ColorStateList.valueOf(0x44ffffff),shape,null));
         menuButtons.add(b);
-        if (menuButtons.size()==1 && pad.connected()) {
+        if (menuButtons.size()==1 && pad.connected() && !captureGrid()) {
             cursor=0;
             shape.setStroke(dp(3),GOLD);
         }
@@ -284,6 +291,8 @@ public final class GameActivity extends Activity {
             ui(()->error("Couldn't open the save file. Check storage and keep a copy of your existing saves."));
             return;
         }
+        // The engine thread owns the profile lock. Discard any interrupted import.
+        new File(getFilesDir(),".textures.part").delete();
         File pack=new File(getFilesDir(),"textures.ebhd");
         if (pack.isFile()) {
             String failure=NativeGame.loadPack(pack.getAbsolutePath(),false);
@@ -310,6 +319,7 @@ public final class GameActivity extends Activity {
         logo(box);
         button(box,"Continue where you left off",true,()->snapshot(true,true));
         button(box,"Start at title screen",false,this::restart);
+        button(box,"Options",false,this::options);
         button(box,"Manage saves",false,this::manage);
     }
     private void play() {
@@ -320,6 +330,7 @@ public final class GameActivity extends Activity {
         immersive();
         canvas.requestFocus();
         pad.reset();
+        heldKeys.clear();
         canvas.clear();
         active=true;
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -332,6 +343,7 @@ public final class GameActivity extends Activity {
     private void freeze(boolean suspend) {
         active=false;
         pad.reset();
+        heldKeys.clear();
         canvas.clear();
         canvas.turbo=false;
         runner.stop(suspend);
@@ -345,11 +357,12 @@ public final class GameActivity extends Activity {
     }
     void pauseMenu() {
         if (!ready) return;
-        choosingGraphics=false;
         if (active) freeze(true);
         LinearLayout box=sheet(true);
         resizeSheet=this::pauseMenu;
         fromTitle=false;
+        graphicsFromOptions=false;
+        inPauseMenu=true;
         backAction=this::play;
         text(box,"Paused",28,GOLD,true);
         button(box,"Resume",true,this::play);
@@ -368,7 +381,7 @@ public final class GameActivity extends Activity {
         });
         button(box,"Graphics  ·  "+GRAPHICS[runner.graphics],false,this::graphics);
         LinearLayout options=landscape()?row(box):box;
-        button(options,"Controls and rotation",false,this::settings);
+        button(options,"Options",false,this::options);
         button(options,"Manage saves",false,this::manage);
         LinearLayout exits=landscape()?row(box):box;
         button(exits,"Return to title",false,()->confirm("Return to title?",
@@ -381,50 +394,52 @@ public final class GameActivity extends Activity {
         }));
     }
     private void graphics() {
-        choosingGraphics=true;
         LinearLayout box=sheet(true);
         resizeSheet=this::graphics;
-        backAction=this::pauseMenu;
+        backAction=graphicsFromOptions?this::options:this::pauseMenu;
         text(box,"Graphics",26,GOLD,true);
-        text(box,"Active  ·  "+GRAPHICS[runner.graphics],16,MINT,false);
+        if (!landscape()) text(box,"Active  ·  "+GRAPHICS[runner.graphics],16,MINT,false);
         LinearLayout builtIn=row(box);
         button(builtIn,"Original",runner.graphics==GameRunner.ORIGINAL,()->changeGraphics(GameRunner.ORIGINAL));
         button(builtIn,"Smooth 4X",runner.graphics==GameRunner.SMOOTH,()->changeGraphics(GameRunner.SMOOTH));
-        text(box,"Smooth 4X softens pixel edges and keeps the original colors.",14,LILAC,false);
+        button(box,"Postcard 8×",runner.graphics==GameRunner.POSTCARD,()->changeGraphics(GameRunner.POSTCARD));
+        text(box,"Builds 8× tiles locally. Uses more power than Smooth 4X.",14,LILAC,false);
         space(box,landscape()?1:8);
         if (runner.packCount>0) {
             button(box,"Custom pack  ·  "+runner.packScale+"×  ·  "+runner.packCount+" tiles",
                 runner.graphics==GameRunner.CUSTOM,()->changeGraphics(GameRunner.CUSTOM));
         }
-        button(box,"Import pack",false,()->pick(LOAD_PACK));
-        text(box,"Choose a 2×, 4× or 8× EarthBound .ebhd file. Tiles outside the pack keep their original art.",14,LILAC,false);
-        button(box,"Done",false,this::pauseMenu);
+        button(box,"Load HD texture pack",false,()->pick(LOAD_PACK));
+        text(box,"Choose a 2×, 4× or 8× .ebhd file with up to 262,144 tiles.",14,LILAC,false);
+        button(box,"Done",false,backAction);
     }
 
     private void changeGraphics(int mode) {
+        if (mode==runner.graphics) return;
+        loading(mode==GameRunner.POSTCARD?"Preparing Postcard 8×…":"Switching graphics…");
         runner.queue.post(()->{
-            if (runner.setGraphics(mode)) {
-                prefs.edit().putInt("graphics",mode).apply();
-                ui(()->{ if (choosingGraphics && !active) graphics(); });
-            } else notice("Import a texture pack first.");
+            if (runner.setGraphics(mode)) prefs.edit().putInt("graphics",mode).apply();
+            else notice(mode==GameRunner.POSTCARD?"Couldn't build Postcard. Check free space.":"Load a texture pack first.");
+            ui(()->{ if (!active && ready) graphics(); });
         });
     }
 
     // Copy through a bounded private file. Never allocate a large document on
     // the UI thread or replace installed artwork until validation succeeds.
     private String importPack(Uri uri) throws IOException {
-        File temp=File.createTempFile("pack-",".part",getCacheDir());
+        File temp=new File(getFilesDir(),".textures.part");
+        if (!temp.createNewFile()) throw new IOException("Pack staging file unavailable");
         try {
             try (InputStream in=getContentResolver().openInputStream(uri);
                  OutputStream out=new FileOutputStream(temp)) {
                 if (in==null) throw new IOException();
                 byte[] block=new byte[32768];
-                int total=0;
+                long total=0;
                 for (;;) {
                     int n=in.read(block);
                     if (n<0) break;
                     if (n==0) throw new IOException();
-                    if ((total+=n)>MAX_PACK_BYTES) return "Choose a pack no larger than 32 MiB.";
+                    if ((total+=n)>MAX_PACK_BYTES) return "This pack is too large. Choose up to 262,144 tiles.";
                     out.write(block,0,n);
                 }
             }
@@ -436,51 +451,160 @@ public final class GameActivity extends Activity {
         } finally { temp.delete(); }
     }
 
-    private void settings() {
+    private void options() {
         LinearLayout box=sheet(true);
-        resizeSheet=this::settings;
-        backAction=this::pauseMenu;
-        text(box,"Controls",26,GOLD,true);
+        graphicsFromOptions=true;
+        resizeSheet=this::options;
+        backAction=fromTitle?this::continueMenu:this::pauseMenu;
+        text(box,"Options",26,GOLD,true);
+        button(box,"Graphics  ·  "+GRAPHICS[runner.graphics],false,this::graphics);
+        button(box,"Load HD texture pack",false,()->pick(LOAD_PACK));
+        button(box,"Configure controls",false,this::controls);
+        button(box,"Rotation  ·  "+ORIENTATION[rotation],false,()->{
+            rotation=(rotation+1)%ROTATIONS.length;
+            prefs.edit().putInt("rotation",rotation).apply();
+            setRequestedOrientation(ROTATIONS[rotation]);
+            options();
+        });
+        text(box,"Choose Postcard 8× in Graphics or load your own .ebhd file.",14,LILAC,false);
+        button(box,"Done",true,backAction);
+    }
+
+    private void controls() {
+        LinearLayout box=sheet(true);
+        resizeSheet=this::controls;
+        backAction=this::options;
+        text(box,"Configure controls",26,GOLD,true);
+        text(box,pad.connected()?pad.name:"Keyboard, touch and gamepad",15,MINT,false);
+        button(box,"Remap gamepad  ·  "+bindings.layout(),false,()->remap(true,-1));
+        button(box,"Remap keyboard",false,()->remap(false,-1));
+        button(box,"Edit touch layout",false,()->{canvas.edit();editTouch();});
         LinearLayout toggles=landscape()?row(box):box;
         button(toggles,"Touch controls  ·  "+DECK[deckMode],false,()->{
             deckMode=(deckMode+1)%DECK.length;
             prefs.edit().putInt("deck",deckMode).apply();
             canvas.appearance(showTouch(),wide);
-            settings();
+            controls();
         });
         button(toggles,"Touch feedback  ·  "+(haptics?"On":"Off"),false,()->{
-            haptics=!haptics; prefs.edit().putBoolean("haptic",haptics).apply(); settings();
+            haptics=!haptics;
+            prefs.edit().putBoolean("haptic",haptics).apply();
+            controls();
         });
-        button(box,"Rotation  ·  "+ORIENTATION[rotation],false,()->{
-            rotation=(rotation+1)%ROTATIONS.length;
-            prefs.edit().putInt("rotation",rotation).apply();
-            setRequestedOrientation(ROTATIONS[rotation]);
-            settings();
-        });
-        button(box,pad.connected()?"Gamepad  ·  Connected":"Xbox and other gamepads",false,this::padSettings);
-        space(box,landscape()?2:12);
-        text(box,"A confirms. B goes back. L talks or checks. X opens the town map when available.",15,INK,false);
-        text(box,"The double arrow toggles 3× speed. Press Back or tap the screen when controls are hidden.",15,LILAC,false);
-        text(box,"Keyboard  ·  arrows, X, Z, S, A, Q, W and Enter.",14,LILAC,false);
-        button(box,"Done",true,this::pauseMenu);
+        text(box,"Auto hides touch controls when a gamepad connects. Tap the game or press Back to pause.",14,LILAC,false);
+        button(box,"Done",true,this::options);
     }
-    private void padSettings() {
+
+    private void editTouch() {
+        clearSheet();
+        resizeSheet=this::editTouch;
+        backAction=()->finishTouch(false);
+        LinearLayout bar=new LinearLayout(this);
+        bar.setOrientation(LinearLayout.VERTICAL);
+        bar.setPadding(dp(8),dp(5),dp(8),dp(12));
+        GradientDrawable bg=new GradientDrawable();
+        bg.setCornerRadius(dp(20));
+        bg.setColor(0xf20b1026);
+        bg.setStroke(dp(1),0xff3f4968);
+        bar.setBackground(bg);
+        text(bar,"Drag a control to move it",16,INK,true);
+        LinearLayout size=row(bar);
+        button(size,"−",false,()->{canvas.resize(-10);editTouch();});
+        TextView percentage=text(size,canvas.resize(0)+"%",16,MINT,true);
+        percentage.setLayoutParams(new LinearLayout.LayoutParams(0,MATCH,1));
+        button(size,"+",false,()->{canvas.resize(10);editTouch();});
+        LinearLayout edits=row(bar);
+        button(edits,"Reset",false,()->{canvas.resetLayout();editTouch();});
+        button(edits,"Cancel",false,backAction);
+        button(edits,"Save",true,()->finishTouch(true));
+        int width=Math.min(dp(314),getResources().getDisplayMetrics().widthPixels-dp(28));
+        FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(width,WRAP,Gravity.CENTER_HORIZONTAL|Gravity.TOP);
+        lp.topMargin=Math.round(getResources().getDisplayMetrics().heightPixels*(landscape()?.22f:.13f));
+        root.addView(bar,lp);
+    }
+    private void finishTouch(boolean save) {
+        canvas.finishEditing(save);
+        canvas.appearance(showTouch(),wide);
+        if (save) notice("Touch layout saved");
+        controls();
+    }
+    private static String keyName(int code) {
+        String name=KeyEvent.keyCodeToString(code).replace("KEYCODE_","").replace("DPAD_","").replace('_',' ');
+        return name.length()==1?name:name.substring(0,1)+name.substring(1).toLowerCase(java.util.Locale.ROOT);
+    }
+    private void storeBindings(boolean gamepad) {
+        prefs.edit().putString(gamepad?"buttons":"keys",bindings.encode(gamepad)).apply();
+    }
+    private void preset(boolean gamepad,boolean positions) {
+        bindings.reset(gamepad,positions);
+        storeBindings(gamepad);
+        remap(gamepad,-1);
+        notice(gamepad?bindings.layout():"Default keyboard restored");
+    }
+    private void remap(boolean gamepad,int selected) {
         LinearLayout box=sheet(true);
-        resizeSheet=this::padSettings;
-        backAction=this::settings;
-        text(box,"Xbox controller",26,GOLD,true);
-        text(box,pad.connected()?pad.name:"Connect a gamepad using Bluetooth or USB.",16,MINT,false);
-        button(box,pad.positions?"Layout  ·  SNES positions":"Layout  ·  Xbox labels",false,()->{
-            pad.positions=!pad.positions;
-            prefs.edit().putBoolean("positions",pad.positions).apply();
-            padSettings();
-        });
-        text(box,pad.positions?"In game, B confirms, A cancels and X and Y swap.":"A confirms, B cancels, X opens the town map when available.",15,INK,false);
-        text(box,"Move with the D-pad or left stick. LB or LT checks. RB rings the bicycle bell.",15,INK,false);
-        text(box,"Menu starts. View selects. Click the right stick to pause. Hold RT for 3× speed.",15,INK,false);
-        text(box,"The player menus always use A and B. Auto hides touch controls while connected.",14,LILAC,false);
-        button(box,"Done",true,this::settings);
+        resizeSheet=()->remap(gamepad,selected);
+        backAction=this::controls;
+        text(box,gamepad?"Gamepad":"Keyboard",26,GOLD,true);
+        text(box,gamepad?bindings.layout()+"  ·  Menus always use A and B.":"Menus always use arrows, Enter and Esc.",15,MINT,false);
+        text(box,"Select an action to change it. Reusing an input swaps the two actions.",14,LILAC,false);
+        LinearLayout line=null;
+        for (int i=0;i<ControlMap.ACTION.length;i++) {
+            int index=i;
+            if ((i&1)==0) line=row(box);
+            String value=gamepad?bindings.buttonName(i):keyName(bindings.get(false,i));
+            android.widget.Button cell=button(line,ControlMap.NAME[i]+"\n"+value,false,()->capture(gamepad,index));
+            cell.setTextSize(15);
+            cell.setMinHeight(dp(60));
+        }
+        if (gamepad) {
+            text(box,"D-pad and left stick move together. LT follows LB until assigned. Hold the speed button for 3×.",14,LILAC,false);
+            LinearLayout presets=row(box);
+            button(presets,"Xbox labels",false,()->preset(true,false));
+            button(presets,"SNES positions",false,()->preset(true,true));
+        } else {
+            text(box,"Speed toggles 3×. M mutes. Esc or Back always pauses.",14,LILAC,false);
+            button(box,"Reset keyboard",false,()->preset(false,false));
+        }
+        button(box,"Done",true,this::controls);
+        if (selected>=0) {
+            android.widget.Button cell=menuButtons.get(selected);
+            cursor=selected;
+            highlight();
+            cell.post(()->cell.requestRectangleOnScreen(new Rect(0,0,cell.getWidth(),cell.getHeight()),true));
+        }
     }
+    private void capture(boolean gamepad,int index) {
+        LinearLayout box=sheet(true);
+        capturing=index;
+        capturePad=gamepad;
+        resizeSheet=()->capture(gamepad,index);
+        backAction=()->remap(gamepad,index);
+        text(box,ControlMap.NAME[index],26,GOLD,true);
+        text(box,gamepad?"Press a gamepad button or choose one below.":"Press a key on your keyboard.",16,MINT,false);
+        text(box,"Back or Esc cancels.",14,LILAC,false);
+        if (gamepad) {
+            LinearLayout line=null;
+            for (int i=0;i<ControlMap.INPUT.length;i++) {
+                int value=ControlMap.INPUT[i];
+                if ((i&3)==0) line=row(box);
+                android.widget.Button b=button(line,ControlMap.BUTTON[i],bindings.get(true,index)==value,()->assign(value));
+                b.setTextSize(14);
+                b.setPadding(dp(3),dp(8),dp(3),dp(8));
+            }
+        }
+        button(box,"Cancel",false,backAction);
+    }
+    private void assign(int value) {
+        if (capturing<0) return;
+        if (!bindings.bind(capturePad,capturing,value)) {
+            notice("That input is reserved. Choose another.");
+            return;
+        }
+        storeBindings(capturePad);
+        remap(capturePad,capturing);
+    }
+
     private void manage() {
         LinearLayout box=sheet(true);
         resizeSheet=this::manage;
@@ -559,7 +683,7 @@ public final class GameActivity extends Activity {
                     String error=importPack(uri);
                     notice(error==null ? "Loaded "+runner.packCount+" tiles at "+runner.packScale+"×":error);
                 } catch (IOException | SecurityException ex) {
-                    notice("Couldn't read the pack. Choose a local copy.");
+                    notice("Couldn't read or save the pack. Check the file and free space.");
                 }
                 ui(()->{ if (!active && ready) graphics(); });
             });
@@ -610,7 +734,7 @@ public final class GameActivity extends Activity {
 
     void padPause() {
         if (active) pauseMenu();
-        else if (ready && !fromTitle) play();
+        else if (ready && inPauseMenu) play();
     }
 
     private void highlight() {
@@ -655,10 +779,16 @@ public final class GameActivity extends Activity {
         next.requestRectangleOnScreen(new Rect(0,0,next.getWidth(),next.getHeight()),true);
     }
 
-    void padInput(int bits,boolean fast,int edge) {
+    void padInput(int bits,int edge) {
         if (!visible) return;
-        if (active) canvas.pad(bits,fast);
-        else menuInput(edge);
+        if (active) {
+            if ((bindings.mapPad(edge)&PAUSE)!=0) {pauseMenu();return;}
+            int mapped=bindings.mapPad(bits);
+            canvas.pad(mapped&0xfff0,(mapped&SPEED)!=0);
+        } else if (capturing>=0 && capturePad) {
+            if (Integer.bitCount(edge)==1) assign(edge);
+        } else if ((edge&ControlMap.RS)!=0 && inPauseMenu) play();
+        else menuInput(edge&0xfff0);
     }
 
     @Override public boolean dispatchGenericMotionEvent(MotionEvent e) {
@@ -674,42 +804,36 @@ public final class GameActivity extends Activity {
             if (hit) back();
             return true;
         }
-        int bit;
-        switch (key) {
-            case KeyEvent.KEYCODE_DPAD_UP: bit=UP; break;
-            case KeyEvent.KEYCODE_DPAD_DOWN: bit=DOWN; break;
-            case KeyEvent.KEYCODE_DPAD_LEFT: bit=LEFT; break;
-            case KeyEvent.KEYCODE_DPAD_RIGHT: bit=RIGHT; break;
-            case KeyEvent.KEYCODE_X: case KeyEvent.KEYCODE_SPACE:
-            case KeyEvent.KEYCODE_DPAD_CENTER: bit=A; break;
-            case KeyEvent.KEYCODE_Z: bit=B; break;
-            case KeyEvent.KEYCODE_S: bit=X; break;
-            case KeyEvent.KEYCODE_A: bit=Y; break;
-            case KeyEvent.KEYCODE_Q: bit=L; break;
-            case KeyEvent.KEYCODE_W: bit=R; break;
-            case KeyEvent.KEYCODE_ENTER: bit=START; break;
-            case KeyEvent.KEYCODE_SHIFT_LEFT: case KeyEvent.KEYCODE_SHIFT_RIGHT: bit=SELECT; break;
-            case KeyEvent.KEYCODE_TAB:
-                if (!active) return super.dispatchKeyEvent(e);
-                if (hit) fast(!canvas.turbo);
-                return true;
-            case KeyEvent.KEYCODE_M:
-                if (!active) return super.dispatchKeyEvent(e);
-                if (hit) {
-                    runner.muted=!runner.muted;
-                    prefs.edit().putBoolean("mute",runner.muted).apply();
-                    if (runner.muted) audio.abandonAudioFocusRequest(focus);
-                    else if (audio.requestAudioFocus(focus)!=AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
-                        runner.muted=true;
-                    notice(runner.muted?"Sound off":"Sound on");
-                }
-                return true;
-            default: return super.dispatchKeyEvent(e);
+        if (capturing>=0 && !capturePad && key!=KeyEvent.KEYCODE_BACK && !e.isSystem()) {
+            if (hit) assign(key);
+            return true;
         }
-        // Some Android devices report the D-pad as a separate keyboard.
-        // Keep those events on the same menu cursor even after a screen tap.
-        if (active) canvas.key(bit,down);
-        else if (hit && visible) menuInput(bit);
+        if (!active) {
+            int bit=ControlMap.menuKey(key);
+            if ((bit&0xfff0)==0) return super.dispatchKeyEvent(e);
+            if (hit && visible) menuInput(bit);
+            return true;
+        }
+        if (key==KeyEvent.KEYCODE_M) {
+            if (hit) {
+                runner.muted=!runner.muted;
+                prefs.edit().putBoolean("mute",runner.muted).apply();
+                if (runner.muted) audio.abandonAudioFocusRequest(focus);
+                else if (audio.requestAudioFocus(focus)!=AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+                    runner.muted=true;
+                notice(runner.muted?"Sound off":"Sound on");
+            }
+            return true;
+        }
+        int mapped=bindings.key(key);
+        if (mapped==0) return super.dispatchKeyEvent(e);
+        if (mapped==PAUSE) { if (hit) pauseMenu();return true; }
+        if (mapped==SPEED) { if (hit) fast(!canvas.turbo);return true; }
+        if (down) heldKeys.add(key);
+        else heldKeys.remove(key);
+        int mask=0;
+        for (int code:heldKeys) mask|=bindings.key(code);
+        canvas.keyboard(mask);
         return true;
     }
 }

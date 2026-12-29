@@ -113,7 +113,10 @@ def run(binary, donor, tmp):
         start('--resume','--wide')
         frame('resume')
         key('F2')
-        assert (data/'graphics.cfg').read_bytes()==b'\x00'
+        wait_for(lambda: (data/'graphics.cfg').read_bytes()==b'\x03','Postcard failed')
+        frame('postcard')
+        key('F2')
+        wait_for(lambda: (data/'graphics.cfg').read_bytes()==b'\x00','Original failed')
         key('Escape')
         frame('pause-resume')
         xd('mousemove',640,610,'click',1)
@@ -121,10 +124,26 @@ def run(binary, donor, tmp):
         before={f.name:f.read_bytes() for f in data.glob('suspend.*')}
         start()
         frame('choices')
+        key('Down','Down','Return')
+        frame('options')
+        key('Return')
+        frame('bindings')
+        key('Return')
+        frame('listening')
+        key('k')
+        controls=data/'controls.cfg'
+        wait_for(lambda: controls.exists() and controls.read_bytes()[4:8]==b'k\0\0\0',
+                 'keyboard mapping did not save')
+        key('Escape','Escape')
         key('Escape')
         assert game.wait(timeout=4)==0
         assert before=={f.name:f.read_bytes() for f in data.glob('suspend.*')}
         start()
+        key('Down','Down','Return','Return')
+        frame('rebound')
+        key('Up','Up','x')
+        assert controls.read_bytes()[4:8]==b'x\0\0\0'
+        key('Escape','Escape','Up','Up')
         key('Return')
         frame('continued')
         key('Escape','Up','x')
@@ -148,7 +167,7 @@ def run(binary, donor, tmp):
         log=art/'player.log'
         with log.open('w') as out:
             wid=start('--rom',cart,'--wide',log=out)
-            key('Escape','Down','Down','Down','Down','x','Down','Down','Down','x')
+            key('Escape','Up','Up','x','Down','Down','Down','x')
             choose_file('Choose an EarthBound HD texture pack',pack)
             wait_for(lambda: pref.exists() and pref.read_bytes()==b'\x02','pack import failed')
             assert installed.read_bytes()==pack.read_bytes()
@@ -163,9 +182,9 @@ def run(binary, donor, tmp):
             installed.write_bytes(good[:-1])
             key('F3')
             wait_for(lambda: 'INVALID EARTHBOUND TEXTURE PACK' in log.read_text(),'bad pack accepted')
-            for expected in range(3):
+            for expected in (3,0,1,2):
                 key('F2')
-                assert pref.read_bytes()==bytes([expected])
+                wait_for(lambda: pref.read_bytes()==bytes([expected]),'mode switch failed')
             wait_for(lambda: log.read_text().count('Graphics: PACK 2X')==2,'lost previous pack')
             installed.write_bytes(good)
             key('Escape','Up','x')

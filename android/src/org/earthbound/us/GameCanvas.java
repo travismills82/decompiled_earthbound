@@ -22,7 +22,12 @@ final class GameCanvas extends View {
     private final RectF body=new RectF();
     private final Path symbol=new Path();
     private final ArrayList<Button> buttons=new ArrayList<>();
-    private float unit, dx, dy, radius;
+    private float unit, deckUnit, dx, dy, radius;
+    private final android.content.SharedPreferences prefs;
+    private TouchLayout vertical,horizontal,layout;
+    private boolean editing;
+    private int drag=-1;
+    private float offsetX,offsetY;
     private boolean portrait, showDeck=true, wide;
     private int touch, keys, axes, pending, last;
     private Bitmap stars;
@@ -37,15 +42,18 @@ final class GameCanvas extends View {
     static final class Button {
         final int bit,color;
         final String text;
-        final float x,y,w,h;
+        float x,y;
+        final float w,h;
         Button(int bit,String text,int color,float x,float y,float w,float h) {
             this.bit=bit; this.text=text; this.color=color; this.x=x; this.y=y; this.w=w; this.h=h;
         }
     }
 
-    GameCanvas(GameActivity owner) {
+    GameCanvas(GameActivity owner,android.content.SharedPreferences prefs) {
         super(owner);
         this.owner=owner;
+        this.prefs=prefs;
+        loadLayout();
         pixels.setFilterBitmap(false);
         setBackgroundColor(NIGHT);
         setFocusable(true);
@@ -74,8 +82,37 @@ final class GameCanvas extends View {
         return bg;
     }
 
+    private void loadLayout() {
+        vertical=new TouchLayout(prefs,"portrait");
+        horizontal=new TouchLayout(prefs,"landscape");
+    }
+    void edit() {
+        editing=true;
+        appearance(true,wide);
+    }
+    void finishEditing(boolean save) {
+        if (save) {
+            android.content.SharedPreferences.Editor edit=prefs.edit();
+            vertical.store(edit);
+            horizontal.store(edit);
+            edit.apply();
+        } else loadLayout();
+        editing=false;
+        drag=-1;
+    }
+    boolean editing() { return editing; }
+    int resize(int delta) {
+        if (layout==null) return 100;
+        int size=layout.resize(delta);
+        if (delta!=0) appearance(true,wide);
+        return size;
+    }
+    void resetLayout() {
+        if (layout!=null) layout.reset();
+        appearance(true,wide);
+    }
     void appearance(boolean show,boolean expand) {
-        showDeck=show;
+        showDeck=editing || show;
         wide=expand;
         layoutDeck(getWidth(),getHeight());
         clear();
@@ -90,7 +127,12 @@ final class GameCanvas extends View {
     }
 
     private void add(int bit,String name,int color,float x,float y,float w,float h) {
-        buttons.add(new Button(bit,name,color,x,y,w*unit,h*unit));
+        float width=w*deckUnit,height=h*deckUnit;
+        if (showDeck) {
+            x=layout.left(bit,x,getWidth(),width/2+3*unit);
+            y=layout.top(bit,y,getHeight(),height/2+6*unit);
+        }
+        buttons.add(new Button(bit,name,color,x,y,width,height));
     }
 
     private void layoutDeck(float w,float h) {
@@ -98,6 +140,9 @@ final class GameCanvas extends View {
         buttons.clear();
         portrait=h>w*1.04f;
         unit=portrait ? Math.min(w/398f,h/720f) : Math.min(w/930f,h/410f);
+        drag=-1;
+        layout=portrait?vertical:horizontal;
+        deckUnit=showDeck?unit*layout.scale():unit;
         float aspect=wide ? 16f/9f : 4f/3f;
         float top=portrait ? 68*unit : 0;
         float avail=portrait && showDeck ? h-top-331*unit : h;
@@ -118,16 +163,19 @@ final class GameCanvas extends View {
         dy=portrait ? area.bottom+rest*.514f : h*.586f;
         float bottom=portrait ? area.bottom+rest*.854f : h*.88f;
         dx=portrait ? w*.25f : 90*unit;
-        radius=77*unit;
-        float face=w-dx;
-        add(L,"L",PANEL,dx,upper,110,38);
+        radius=77*deckUnit;
+        float face=w-Math.max(dx,86*deckUnit);
+        dx=layout.left(TouchLayout.DPAD,dx,w,radius+4*unit);
+        float defaultY=dy;
+        dy=layout.top(TouchLayout.DPAD,dy,h,radius+6*unit);
+        add(L,"L",PANEL,w-face,upper,110,38);
         add(R,"R",PANEL,face,upper,110,38);
-        add(SELECT,"SELECT",PANEL,portrait?w/2-59*unit:dx,bottom,91,37);
+        add(SELECT,"SELECT",PANEL,portrait?w/2-59*unit:w-face,bottom,91,37);
         add(START,"START",PANEL,portrait?w/2+59*unit:face,bottom,91,37);
-        add(X,"X",MINT,face,dy-52*unit,58,58);
-        add(Y,"Y",0xffb4a7ef,face-51*unit,dy,58,58);
-        add(A,"A",ROSE,face+51*unit,dy,62,62);
-        add(B,"B",GOLD,face,dy+52*unit,62,62);
+        add(X,"X",MINT,face,defaultY-52*deckUnit,58,58);
+        add(Y,"Y",0xffb4a7ef,face-51*deckUnit,defaultY,58,58);
+        add(A,"A",ROSE,face+51*deckUnit,defaultY,62,62);
+        add(B,"B",GOLD,face,defaultY+52*deckUnit,62,62);
     }
 
     private void rounded(Canvas c,float x,float y,float w,float h,float rad,int color) {
@@ -143,7 +191,7 @@ final class GameCanvas extends View {
     }
 
     private void dpad(Canvas c) {
-        float u=unit;
+        float u=deckUnit;
         c.save(); c.translate(dx,dy);
         for (int i=0;i<2;i++) {
             float lift=i==0 ? 4*u : 0;
@@ -170,7 +218,7 @@ final class GameCanvas extends View {
 
     private void drawKey(Canvas c,Button b) {
         boolean pressed=((keys|axes|touch)&b.bit)!=0 || (b.bit==SPEED && fastForward());
-        float u=unit, drop=(pressed?3:0)*u;
+        float u=deckUnit, drop=(pressed?3:0)*u;
         int bg=pressed ? INK : b.color;
         rounded(c,b.x,b.y+4*u,b.w,b.h,b.h/2,0xff060a18);
         rounded(c,b.x,b.y+drop,b.w,b.h,b.h/2,bg);
@@ -186,7 +234,7 @@ final class GameCanvas extends View {
             }
         } else {
             boolean face=b.w==b.h;
-            caption(c,b.text,b.x,cy,face ? 22 : b.text.length()==1 ? 16 : 12,
+            caption(c,b.text,b.x,cy,(face ? 22 : b.text.length()==1 ? 16 : 12)*u/unit,
                 face || pressed ? NIGHT : LILAC,face ? BOLD:LABEL);
         }
     }
@@ -195,7 +243,7 @@ final class GameCanvas extends View {
     int render(int mode,int packScale,short[] audio,int speed) {
         int buttons=poll();
         boolean gpu=mode==GameRunner.SMOOTH && shaderCapable;
-        int s=mode==GameRunner.CUSTOM ? packScale : mode==GameRunner.SMOOTH && !gpu ? 4:1;
+        int s=mode==GameRunner.POSTCARD ? 8 : mode==GameRunner.CUSTOM ? packScale : mode==GameRunner.SMOOTH && !gpu ? 4:1;
         synchronized (frameLock) {
             if (frame.getWidth()!=352*s)
                 frame=Bitmap.createBitmap(352*s,224*s,Bitmap.Config.RGB_565);
@@ -230,6 +278,10 @@ final class GameCanvas extends View {
         if (stars==null) return;
         c.drawBitmap(stars,0,0,null);
         synchronized (frameLock) { gameImage(c); }
+        if (editing) {
+            p.setColor(0xaf0b1026);
+            c.drawRect(area,p);
+        }
         if (portrait && area.top>55*unit)
             caption(c,"E A R T H B O U N D",getWidth()/2f,35*unit,13,GOLD,BOLD);
         if (showDeck) dpad(c);
@@ -256,7 +308,54 @@ final class GameCanvas extends View {
         return found;
     }
 
+    private void reposition(MotionEvent e) {
+        float x=e.getX(),y=e.getY();
+        switch (e.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                drag=-1;
+                float best=Float.MAX_VALUE;
+                for (Button b:buttons) {
+                    float hx=(x-b.x)/(b.w/2+6*unit),hy=(y-b.y)/(b.h/2+6*unit);
+                    float d=hx*hx+hy*hy;
+                    if (Math.abs(hx)>1 || Math.abs(hy)>1 || d>=best) continue;
+                    drag=b.bit;
+                    offsetX=b.x-x;
+                    offsetY=b.y-y;
+                    best=d;
+                }
+                if (drag==-1 && Math.abs(x-dx)<radius && Math.abs(y-dy)<radius) {
+                    drag=TouchLayout.DPAD;
+                    offsetX=dx-x;
+                    offsetY=dy-y;
+                }
+                break;
+            case MotionEvent.ACTION_MOVE:
+            case MotionEvent.ACTION_UP:
+                if (drag<0) return;
+                float w=getWidth(),h=getHeight();
+                if (drag==TouchLayout.DPAD) {
+                    dx=TouchLayout.fit(x+offsetX,w,radius+4*unit);
+                    dy=TouchLayout.fit(y+offsetY,h,radius+6*unit);
+                    layout.place(drag,dx/w,dy/h);
+                } else {
+                    for (Button b:buttons) if (b.bit==drag) {
+                        b.x=TouchLayout.fit(x+offsetX,w,b.w/2+3*unit);
+                        b.y=TouchLayout.fit(y+offsetY,h,b.h/2+6*unit);
+                        layout.place(drag,b.x/w,b.y/h);
+                    }
+                }
+                if (e.getActionMasked()==MotionEvent.ACTION_UP) drag=-1;
+                invalidate();
+                break;
+            case MotionEvent.ACTION_POINTER_UP:
+            case MotionEvent.ACTION_CANCEL:
+                drag=-1;
+                break;
+        }
+    }
+
     @Override public boolean onTouchEvent(android.view.MotionEvent e) {
+        if (editing) { reposition(e);return true; }
         int action=e.getActionMasked();
         if (action==MotionEvent.ACTION_CANCEL) { clear();return true; }
         if (action==MotionEvent.ACTION_DOWN || action==MotionEvent.ACTION_POINTER_DOWN) {
@@ -278,9 +377,8 @@ final class GameCanvas extends View {
         return true;
     }
 
-    void key(int bit,boolean held) {
-        if (held) keys|=bit;
-        else keys&=~bit;
+    void keyboard(int mask) {
+        keys=mask;
         changed();
     }
     void pad(int mask,boolean fast) {

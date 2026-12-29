@@ -14,7 +14,7 @@ import java.util.Locale;
 /** Only this looper accesses the native state, including during app lifecycle changes. */
 final class GameRunner {
     static final String TAG="EarthBound";
-    static final int ORIGINAL=0, SMOOTH=1, CUSTOM=2;
+    static final int ORIGINAL=0, SMOOTH=1, CUSTOM=2, POSTCARD=3;
     volatile int graphics,packScale,packCount;
     private static final int RATE=32040;
     private static final HandlerThread THREAD=new HandlerThread("EarthBound engine",Process.THREAD_PRIORITY_DISPLAY);

@@ -10,6 +10,7 @@ enum { EB_WIDTH=EB_VIEWPORT_WIDTH, EB_HEIGHT=EB_VIEWPORT_HEIGHT,
 bool eb_boot(void);
 bool eb_restart(void);
 void eb_tick(uint16_t buttons);
+void eb_fast_ticks(uint16_t first,uint16_t held);
 bool eb_snapshot(bool restore, bool automatic);
 void eb_sound_stop(void);
 extern uint16_t eb_pixels[EB_HEIGHT][EB_WIDTH];

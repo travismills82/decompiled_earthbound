@@ -1,8 +1,26 @@
 # EarthBound test record
 
-Results from December 27, 2026. These tests cover the US edition. The Android and desktop apps share their game, input sampling, storage, resource conversion, video and audio code. Controller events enter through platform-specific front ends.
+These tests cover the US edition. The Android and desktop apps share their game, input sampling, storage, resource conversion, video and audio code. Controller events enter through platform-specific front ends.
+
+## Postcard, pack loading and controls in v1.2.0
+
+Tests on December 28, 2026 used the US cartridge, a portable Linux x86-64 build, an arm64 OnePlus 7 Pro and the project Android 15 emulator with 16 KiB pages. The physical phone tests used a separate profile for generated test saves and synthetic packs.
+
+| Area | Observed result |
+| --- | --- |
+| Local generator | Two Linux exports matched byte for byte. Each contained 30,645 indexed 8× replacements in 7,911,879 bytes. Checked permissions and overwrite refusal. Reviewed opening, maps, sprites and battle scenes locally. |
+| Large imports | Both players accepted 262,144 tiles in a 1,092,091,936-byte synthetic EBHD2 file. The Linux import peaked at about 38 MiB resident memory. Android imported through Options and the system picker. The installed checksum matched, the staged file was gone and a truncated replacement left the installed pack intact. |
+| Renderer | 304,037,888 subpixels matched the native renderer in each run on Linux, arm64 Android and 16 KiB x86-64 Android. Tests include mixed 8-bit and 4-bit backgrounds, compressed rows, raw tiles, flips, priorities, fades, windows, transparency, malformed packs and lookups beyond 32 MiB. Linux passed the same synthetic cases under AddressSanitizer and UndefinedBehaviorSanitizer. |
+| Game routes | Linux and the OnePlus matched at 47 gameplay and 30 scene checkpoints with matching audio blocks and battery saves. Unmodified 8× packs built from those captures also matched the original pixels across 384,972 and 242,537 tile runs respectively. The recorded routes cover selected scenes and part of the story. |
+| Linux player | Tested the Zenity picker, capture, live reload, invalid replacement, F2 cycling, control changes from Continue, persistence and reset. All three virtual Xbox profiles passed button, trigger, remapping, swap and disconnect checks. The offscreen OpenGL Smooth 4X output matched the CPU reference. |
+| Android controls | The physical phone detected the Xbox Wireless Controller. Tested changing A/B, using K to confirm, moving a touch button and saving its size. Android virtual Xbox Bluetooth and USB input exercised the remapped pause action. The emulator retained LT and Y across an update. Tested saving and canceling portrait layout changes. The JVM test checks 224 gamepad assignments. |
+| Android installation | The signed APK installed fresh on the 7 Pro. The pulled APK matched the build. Verified 1,228 resources, selected Postcard 8× through Options and checked the default touch layout. On the 16 KiB emulator the signed APK also installed over the previous version and resumed a suspended session. |
+
+Short, muted samples on the physical 7 Pro measured about 60 game updates per second in the Postcard intro, outside the house and in an animated battle. Each sample covered 600 game frames. Display refresh, long sessions, dense custom packs and other devices may differ. The software-rendered emulator ran more slowly. Use the [graphics guide](TEXTURES.md) for performance and storage considerations.
 
 ## Graphics in v1.1.0
+
+Earlier results from December 27, 2026 follow.
 
 | Area | Observed result |
 | --- | --- |
@@ -79,14 +97,24 @@ scripts/native-android.sh
 DEVICE=SERIAL EXPECT_DEVICE=OnePlus7Pro tests/device-textures.sh
 ```
 
-To compare an unedited pack against the original game, run the gameplay replay above first. Use the same input script for both passes. Substitute `scenes` for `story` to exercise the scene route. Keep these captures and sheets private.
+To test the generator, supply the local US cartridge. The test uses a temporary profile. To compare unedited replacement tiles against the original game, run the gameplay replay first. Substitute `scenes` for `story` to exercise the second route. These commands skip the screenshot instructions. Keep generated art and captures private.
 
 ```sh
+python3 tests/postcard.py dist/EarthBound EarthBound.smc
 work=$(mktemp -d build/graphics.XXXXXXXX)
-build/portable/eb-check "$work/capture" EarthBound.smc --dump-tiles "$work/run.ebtiles" <build/story/start.play
-python3 scripts/textures.py export "$work/run.ebtiles" "$work/sheets" --scale 4
-python3 scripts/textures.py build "$work/sheets" "$work/run.ebhd" --include-unchanged
-build/portable/eb-check "$work/compare" EarthBound.smc --verify-identity "$work/run.ebhd" <build/story/start.play
+sed '/^shot /d' build/story/start.play >"$work/route.play"
+build/portable/eb-check "$work/capture" EarthBound.smc --dump-tiles "$work/run.ebtiles" <"$work/route.play"
+python3 scripts/textures.py export "$work/run.ebtiles" "$work/sheets" --scale 8
+python3 scripts/textures.py build "$work/sheets" "$work/run.ebhd" --include-unchanged --compact
+build/portable/eb-check "$work/compare" EarthBound.smc --verify-identity "$work/run.ebhd" <"$work/route.play"
+```
+
+To check Android bindings on a desktop JVM, first build the APK. The Android SDK is required at compile time.
+
+```sh
+mkdir -p build/binding-tests
+javac --release 11 -cp "$ANDROID_HOME/platforms/android-36/android.jar:build/apk/classes" -d build/binding-tests tests/ControlMapTest.java
+java -cp build/apk/classes:build/binding-tests org.earthbound.us.ControlMapTest
 ```
 
 ### Player and storage checks

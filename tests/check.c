@@ -101,12 +101,13 @@ static void status(void) {
     fflush(stdout);
 }
 
-static bool shot(const char *path) {
+static bool shot(const char *path,bool hd) {
     FILE *out=fopen(path,"wb");
     if (!out) return false;
-    fprintf(out,"P6\n%d %d\n255\n",EB_WIDTH,EB_HEIGHT);
-    for (int y=0;y<EB_HEIGHT;y++) for (int x=0;x<EB_WIDTH;x++) {
-        int p=eb_pixels[y][x];
+    int s=hd?(int)eb_hd_scale:1;
+    fprintf(out,"P6\n%d %d\n255\n",EB_WIDTH*s,EB_HEIGHT*s);
+    for (int y=0;y<EB_HEIGHT*s;y++) for (int x=0;x<EB_WIDTH*s;x++) {
+        int p=hd?eb_hd_pixels[y*EB_WIDTH*s+x]:eb_pixels[y][x];
         fputc((p>>11)*255/31,out);
         fputc(((p>>5)&63)*255/63,out);
         fputc((p&31)*255/31,out);
@@ -117,15 +118,16 @@ static bool shot(const char *path) {
 int main(int argc,char **argv) {
     bool capture=argc==5 && !strcmp(argv[3],"--dump-tiles");
     bool identity=argc==5 && !strcmp(argv[3],"--verify-identity");
-    if ((argc!=3 && !capture && !identity) || !eb_set_folder(argv[1])) {
-        fprintf(stderr,"Usage: eb-check DATA_DIR CARTRIDGE_OR_DASH [--dump-tiles NEW_FILE | --verify-identity PACK] < script\n");
+    bool preview=argc==5 && !strcmp(argv[3],"--preview");
+    if ((argc!=3 && !capture && !identity && !preview) || !eb_set_folder(argv[1])) {
+        fprintf(stderr,"Usage: eb-check DATA_DIR CARTRIDGE_OR_DASH [--dump-tiles NEW_FILE | --verify-identity PACK | --preview PACK] < script\n");
         return 2;
     }
     EbResult result=strcmp(argv[2],"-") ? eb_import_path(argv[2]) : eb_cache();
     if (result!=EB_OK) { fprintf(stderr,"%s\n",eb_message(result)); return 3; }
     if (!eb_boot()) return 4;
     if (capture && !eb_hd_capture(argv[4])) return 14;
-    if (identity && eb_hd_load(argv[4],false)!=HD_OK) return 15;
+    if ((identity || preview) && eb_hd_load(argv[4],false)!=HD_OK) return 15;
     sha_256_init(&samples,stereo);
     char line[4096];
     while (fgets(line,sizeof line,stdin)) {
@@ -152,7 +154,16 @@ int main(int argc,char **argv) {
             if (identity && !check_identity()) return 16;
             status();
         } else if (!strncmp(line,"shot ",5)) {
-            if (!shot(line+5)) return 5;
+            if (preview) {
+                if (!eb_hd_select(EB_CUSTOM)) return 16;
+                platform_render_frame(NULL);
+                printf("HD %s scale=%u matches=%u\n",line+5,eb_hd_scale,eb_hd_hits);
+            }
+            if (!shot(line+5,preview)) return 5;
+            if (preview) {
+                eb_hd_select(EB_ORIGINAL);
+                platform_render_frame(NULL);
+            }
         } else if (!strcmp(line,"quick") || !strcmp(line,"load") ||
                    !strcmp(line,"suspend") || !strcmp(line,"resume")) {
             if (!eb_snapshot(line[0]=='l'||line[0]=='r',line[0]=='s'||line[0]=='r')) return 6;

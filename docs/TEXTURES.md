@@ -1,30 +1,53 @@
-# Smooth 4X and HD texture packs
+# Graphics and HD texture packs
 
-Open **Pause → Graphics**. On Android, tap the pause button or press Back. On Linux, press Escape or right-click. With an Xbox controller, click the right stick.
+On either player, open **Options** from Pause or the Continue screen. Press Back on Android, Escape on Linux or the right stick on an Xbox controller to pause. The pause menu also has a direct **Graphics** shortcut.
 
 | Mode | What you see |
 | --- | --- |
 | Original | The original pixel grid. This is the default. |
-| Smooth 4X | An edge-aware filter at four times the source resolution, with the game's colors. No additional files are needed. |
-| Custom pack | Your own 2×, 4× or 8× replacement tiles, with original art wherever there is no match. |
+| Smooth 4X | A four-times edge-aware filter with the game's colors. |
+| Postcard 8× | Locally generated 64×64 indexed tiles with additional drawing rules for selected details. |
+| Custom pack | Your installed EarthBound `.ebhd` file, at 2×, 4× or 8×. |
 
-The player remembers your selection. You can change modes during play without changing your saves. Classic and widescreen views work with all three modes. Smooth 4X and custom packs are separate choices. Screen size limits how much detail is visible.
+All modes support classic and widescreen play. The player remembers the graphics selection separately from normal saves, quick saves and suspend points. The output display determines how much fine detail is visible.
 
-## Load a custom pack
+## Use Postcard 8×
 
-**Android** — Put an EarthBound `.ebhd` file in Downloads. Choose **Pause → Graphics → Import pack** and select the file. The player checks the file, keeps a private copy and selects **Custom pack**. The menu shows the scale and number of tiles. Choose **Done → Resume**. Import another file to replace the installed pack.
+Select **Options → Graphics → Postcard 8×**. The player builds a private pack from the verified game data on first use in each session. No download, file picker or account is needed. Generating it leaves your separate custom pack installed.
 
-**Linux** — Drop an `.ebhd` file onto the running game or choose **Pause → Graphics → Import pack**. The player installs a copy named `textures.ebhd` in your data folder. You can also put a file with this name beside the executable. The data folder takes precedence. Use **F2** to cycle the available modes and **F3** or **Reload pack** to reread and select the pack. The file picker uses Zenity or KDialog.
+The generator scans 20 sets of map tiles and their animations, five overworld sprite banks and 110 battle sprite groups. The US import yields 9,125 distinct nonblank patterns for each of BG1 and BG2 and 12,395 sprite patterns, or 30,645 replacements. The generator follows the contours of the original indexed shapes and adds drawn details to selected tiles, including roofs, flowers, paths, masonry and sprites. Most tiles use procedural enlargement. Dynamically assembled graphics such as lettering use the same contour treatment on demand. The palette stays live for time of day, flashes and fades.
 
-For one Linux launch, choose a mode or point directly at a file. With a file argument, F3 rereads that file. This is useful while editing. An explicit import switches back to the installed copy.
+To save an editable copy on Linux, close the player and run the following commands in the extracted release folder. If you have imported the cartridge before, you can omit `--rom` and the cartridge path. The output filename must be new.
+
+```sh
+mkdir -p private
+./EarthBound --rom "/path/to/EarthBound.smc" --make-postcard private/Postcard-8x.ebhd
+python3 scripts/textures.py inspect private/Postcard-8x.ebhd
+./EarthBound --textures postcard
+```
+
+You can transfer the generated file privately to Android and load it as a custom pack. Keep copies of the file, captures, exported sheets and other cartridge-derived artwork out of public repositories and release uploads.
+
+## Load an HD texture pack
+
+1. Choose **Options → Load HD texture pack**. Select an EarthBound `.ebhd` file. The same command is available in Graphics.
+2. Wait for validation. The player checks the header, tile keys, palette indices, lengths, duplicates and checksum before replacing the installed pack.
+3. The player selects **Custom pack** and shows its scale and tile count. Return to the game or resume the suspended session. Switching graphics modes leaves the installed file in place.
+
+**Android** uses the system file picker and stores its own private copy. Choose a local file in Downloads for a large import. You can remove the original from Downloads once the import succeeds. Keep a separate backup of custom work.
+
+**Linux** uses Zenity or KDialog. You can also drop an `.ebhd` file onto the running game. The installed copy is `textures.ebhd` in the data folder. A file with that name next to the executable is used when the installed copy is absent. Use F2 to cycle available modes or F3 to reload and select the custom pack.
+
+For one Linux launch you can specify a mode or pack path. F3 rereads an explicit file path while you edit. An import switches back to the installed copy.
 
 ```sh
 ./EarthBound --textures original
 ./EarthBound --textures 4x
+./EarthBound --textures postcard
 ./EarthBound --textures "/path/to/my pack.ebhd"
 ```
 
-An invalid import or reload leaves the current artwork in place. A missing or damaged installed pack at startup falls back to Original. An invalid explicit file argument stops startup with an error. The game accepts only EarthBound packs in the format below. A Secret of Mana pack, emulator pack, ZIP archive or PNG must be authored for EarthBound before use.
+A failed import or reload keeps the active artwork. Startup falls back to Original if Custom pack was selected and the installed file is missing or corrupt. An invalid explicit file argument stops startup with an error. The loader accepts EarthBound EBHD files only. A Secret of Mana pack, emulator pack, ZIP archive or PNG needs to be authored in the EarthBound format first.
 
 ## Make a pack on Linux
 
@@ -38,7 +61,7 @@ mkdir -p private
 python3 scripts/textures.py inspect private/walk.ebtiles
 ```
 
-Play normally, then quit from the pause menu to finish the file. Use a fresh filename each time. A capture stores up to 65,536 distinct nonblank tiles and their first observed palettes, with a 32 MiB file limit. It includes animation frames encountered during play. Keep captures, sheets, previews and packs containing original game pixels private.
+Play normally, then quit from the pause menu to finish the file. Use a fresh filename each time. A capture stores up to 262,144 distinct nonblank tiles and their first observed palettes. It includes animation frames encountered during play. Keep captures, sheets, previews and packs containing original game pixels private.
 
 ### 2. Export editable sheets
 
@@ -63,37 +86,59 @@ python3 scripts/textures.py inspect private/my-pack.ebhd
 ./EarthBound --textures private/my-pack.ebhd
 ```
 
-The builder omits tiles that are identical to a nearest-neighbor enlargement. If nothing changed, edit a cell first or use `--include-unchanged`. To update an existing output, pause the game, build again with `--force`, then press F3. The builder writes a complete temporary file before replacing the old output.
+For a new 8× pack, add `--compact` to use EBHD2 compression. For compatibility with v1.1, use a small EBHD1 pack. The builder omits tiles that are identical to a nearest-neighbor enlargement. If nothing changed, edit a cell first or use `--include-unchanged`. To update an existing output, pause the game, build again with `--force`, then press F3. The builder writes a complete temporary file before replacing the old output.
 
-To edit an existing pack, export its `.ebhd` to a new folder. It keeps the original scale and matching rules. Use `--include-unchanged` for a round trip that also retains unedited overrides. To combine packs of the same scale, use the merge command.
+To edit an existing pack, export its `.ebhd` to a new folder. It keeps the original scale and matching rules. Leave `pack-format.txt` next to `tiles.tsv` for compact packs. This file preserves the format and optional Postcard fallback. Use `--include-unchanged` for a round trip that also retains unedited overrides. To combine packs of the same scale, use the merge command.
 
 ```sh
 python3 scripts/textures.py merge private/combined.ebhd private/maps.ebhd private/people.ebhd
 ```
 
-Identical edits merge once. A conflicting edit stops the merge unless you pass `--prefer-last`. The last input containing that entry then wins.
+Identical edits merge once. A conflicting edit stops the merge unless you pass `--prefer-last`. The last input containing that entry then wins. The result keeps EBHD2 compression or Postcard fallback if any input uses it.
 
 ## Rendering and limits
 
-Smooth 4X uses a shared Scale4x shader on Linux with SDL's OpenGL renderer and on hardware-accelerated Android 13 or newer. Other drivers and older Android releases use two CPU Scale2x passes. The CPU still runs the native game logic and SNES video renderer. HD packs replace indexed background and sprite tiles during rendering. The host scales the result for the screen.
+Smooth 4X uses a shared Scale4x shader on Linux with SDL's OpenGL renderer and on hardware-accelerated Android 13 or newer. Other drivers and older Android releases use two CPU Scale2x passes. The CPU runs the native game logic and SNES video renderer. HD packs replace indexed background and sprite tiles during composition. The host scales the result for the display.
 
-The largest 8× frame is 2816×1792. Large or dense packs can cost more memory and reduce frame rate. Try 4× or 2× on slower devices. The player's own menus, touch buttons and true-color overlays are outside the tile format. Deliberate mosaic effects keep the original block pattern on the affected background layers.
+The largest 8× frame is 2816×1792. More detail can cost frame time and battery life. Try Smooth 4X or a smaller custom pack on slower devices. Menus drawn by the player, touch buttons and true-color overlays are outside the tile format. Deliberate mosaic effects retain the original block pattern.
+
+### How large can a pack be?
+
+Version 1.1 held the whole pack in memory during validation and retained the old one for a safe reload. The 32 MiB cap limited peak memory use. Version 1.2 reads one record at a time, keeps a sorted key index, and decodes only tiles needed by the renderer. Both players and the editor accept **262,144 tiles**. Linux can also capture this many source patterns in one session.
+
+| File | Maximum bytes including header |
+| --- | ---: |
+| 2× EBHD1 | 84,934,688 |
+| 4× EBHD1 | 286,261,280 |
+| 8× EBHD1 | 1,091,567,648 |
+| 8× EBHD2 | 1,092,091,936 |
+| Capture with 256-color palettes | 152,043,552 |
+
+These are upper bounds at the maximum record count. Compression usually reduces the size. The current Postcard file takes about 7.5 MiB. The previous 32 MiB ceiling no longer applies.
+
+Allow free disk space for the previous pack and the incoming copy until validation finishes. Android renames the staged file into place. Linux keeps a private scratch copy for safe live editing and needs additional space for an installed copy. The editor uses temporary disk space for decoded pixels during export and merge.
 
 ## Binary format
 
-All integers are little-endian. Each file starts with a 32-byte header. The total size limit is 32 MiB, including the header.
+All integers are little-endian. Each file begins with a 32-byte header.
 
 | Offset | Bytes | Contents |
 | --- | --- | --- |
-| 0 | 8 | Pack magic `EBHD1\r\n\x1A` or capture magic `EBTILES1` |
-| 8 | 1 | Pack scale 2, 4 or 8. Zero for captures |
-| 9 | 1 | Zero |
+| 0 | 8 | `EBHD1\r\n\x1A`, `EBHD2\r\n\x1A` or `EBTILES1` |
+| 8 | 1 | EBHD1 uses 2, 4 or 8. EBHD2 uses 8. A capture uses 0. |
+| 9 | 1 | EBHD2 bit 0 enables Postcard treatment for unmatched tiles. All other flags are zero. |
 | 10 | 2 | Header size, 32 |
-| 12 | 4 | Record count, at most 65,536. A pack needs at least one record |
+| 12 | 4 | Record count, at most 262,144. A pack needs at least one record. |
 | 16 | 4 | Payload size in bytes |
-| 20 | 4 | IEEE CRC-32 of the entire payload |
+| 20 | 4 | IEEE CRC-32 of the entire payload as stored |
 | 24 | 8 | Reserved zeros |
 
-Each record begins with a layer byte (0–3 for BG1–BG4, 4 for sprites), a bit-depth byte (2, 4 or 8, always 4 for sprites), a 16-bit slot and 64 original palette indices. Slot ranges are 0–1040 for backgrounds and 0–630 for sprites, including subtiles. Slot 65535 in a pack matches any slot. Original patterns must contain at least one nonzero index.
+Each record starts with a 68-byte key. It contains a layer byte (0–3 for BG1–BG4, 4 for sprites), a bit-depth byte (2, 4 or 8, always 4 for sprites), a 16-bit slot and the original 64 palette indices. Slot ranges are 0–1040 for backgrounds and 0–630 for sprites, including subtiles. Slot 65535 in a pack matches any slot. Source patterns need a nonzero index.
 
-A pack record ends with `(8 × scale)²` replacement indices. Pixels are one byte per index in row-major order, before any flip. A capture record instead ends with `2^bit_depth` RGB565 palette values, each two bytes. Duplicate keys, invalid indices, truncation and trailing data are rejected.
+* **EBTILES1** stores `2^bit_depth` RGB565 palette entries after each key, two bytes each.
+* **EBHD1** stores `(8 × scale)²` replacement indices after each key, one byte per pixel in row-major order before flips.
+* **EBHD2** stores a 16-bit payload length after each key. A length of 4096 means a raw 64×64 indexed tile. Smaller lengths describe a compressed tile, including its eight-byte row mask.
+
+In a compressed tile, bit `y % 8` of mask byte `y / 8` indicates a new scanline, counting from the least significant bit. Row zero must be present. An unset bit repeats the previous row. Each new scanline contains runs covering exactly 64 pixels. For 2-bit or 4-bit graphics, one byte encodes a run. The high nibble stores the length minus one and the low nibble stores the palette index. For 8-bit graphics the length minus one and the index occupy one byte each. Duplicate keys, invalid indices, malformed runs, truncation and trailing data are rejected.
+
+A normal pack leaves unmatched tiles at their original appearance. The optional EBHD2 flag supplies a procedural fallback for unmatched nonblank tiles. A specific slot takes precedence over a wildcard, and both take precedence over the fallback.

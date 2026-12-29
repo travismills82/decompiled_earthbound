@@ -16,7 +16,7 @@ edit("#include <limits.h>" "#include <limits.h>\n#include \"hd.h\"")
 edit("int emit_lo, emit_hi;" "int emit_lo, emit_hi, hd_offset;")
 edit("ctx.emit_lo = 0;" "ctx.emit_lo = 0; ctx.hd_offset = 0;")
 edit("temp_ctx.main = temp_main;" "temp_ctx.main = temp_main; temp_ctx.hd_offset = EB_VIEWPORT_PAD_LEFT;")
-edit("uint32_t left_w = best_bg[dst_start];" [=[if (eb_graphics == EB_CUSTOM) hd_clamp(dst_start, count);
+edit("uint32_t left_w = best_bg[dst_start];" [=[if (eb_hd_active()) hd_clamp(dst_start, count);
         uint32_t left_w = best_bg[dst_start];]=])
 edit("bool hflip, int screen_x, uint8_t prio_bit" "bool hflip, bool vflip, int screen_x, uint8_t prio_bit")
 edit("pl[i].hflip, pl[i].screen_x" "pl[i].hflip, pl[i].vflip, pl[i].screen_x")
@@ -31,16 +31,16 @@ edit("/* Tile row cache lookup for OBJ tiles (same cache as BG) */" [=[
             if (eb_hd_collect && hd_object(t, &ppu.vram[tile_addr], pal_base_idx, prio_key,
                                            tile_screen_x, pixel_y, hflip, vflip)) continue;]=])
 edit("obj_color[screen_x] = rgb;" [=[obj_color[screen_x] = rgb;
-                if (eb_graphics == EB_CUSTOM) hd_columns[screen_x].obj = 0;]=])
+                if (eb_hd_active()) hd_columns[screen_x].obj = 0;]=])
 edit("/* Object sizes based on OBSEL:" "#include \"hd_composite.inc\"\n/* Object sizes based on OBSEL:")
-edit("/* Border scanline — outside the renderable area */" "if (eb_graphics == EB_CUSTOM) hd_reset_row();")
+edit("/* Border scanline — outside the renderable area */" "if (eb_hd_active()) hd_reset_row();")
 edit("void ppu_prepare_frame(void) {" [=[void ppu_prepare_frame(void) {
-    if (eb_graphics == EB_CUSTOM) {
+    if (eb_hd_active()) {
         for (unsigned i=0; i<64; i++) memset(hd_tables[i].seen,0,sizeof hd_tables[i].seen);
     }]=])
-edit("send_scanline(y, line_out);" [=[if (eb_graphics == EB_CUSTOM) hd_black_row(y);
+edit("send_scanline(y, line_out);" [=[if (eb_hd_active()) hd_black_row(y);
             send_scanline(y, line_out);]=])
-edit("/* Fast path for the dominant case" [=[if (eb_graphics == EB_CUSTOM && hd_used) {
+edit("/* Fast path for the dominant case" [=[if (eb_hd_active() && hd_used) {
                 HdLine line = {best_bg, sub_bg_color, sub_bg_gp, obj_color, obj_prio, obj_thresh,
                     eff_tm_line, eff_ts_line, cm_prevented_line, out_lut, backdrop, fixed_color,
                     math_layers, scanline_has_obj, color_math_active, need_sub, subtract_mode,
@@ -48,6 +48,6 @@ edit("/* Fast path for the dominant case" [=[if (eb_graphics == EB_CUSTOM && hd_
                 hd_composite(&line, out_y, x_start, x_end, fb_x_offset);
             }
             /* Fast path for the dominant case]=])
-edit("send_scanline(out_y, line_out);" [=[if (eb_graphics == EB_CUSTOM) hd_expand_row(out_y, line_out);
+edit("send_scanline(out_y, line_out);" [=[if (eb_hd_active()) hd_expand_row(out_y, line_out);
         send_scanline(out_y, line_out);]=])
 file(WRITE "${OUTPUT}" "${src}")

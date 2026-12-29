@@ -49,6 +49,13 @@ void eb_tick(uint16_t buttons) {
     game_logic_entry();
 }
 
+void eb_fast_ticks(uint16_t first,uint16_t held) {
+    eb_hd_intermediate(true);
+    eb_tick(first);
+    eb_tick(held);
+    eb_hd_intermediate(false);
+}
+
 bool eb_snapshot(bool restore, bool automatic) {
     if (!started || (restore && !eb_has_snapshot(automatic))) return false;
     eb_use_snapshot(automatic);

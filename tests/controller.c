@@ -54,6 +54,63 @@ static void tap_button(int code) {
     button(code,false);
 }
 
+static void key(SDL_Keycode code,bool down) {
+    SDL_Event ev={.type=down?SDL_KEYDOWN:SDL_KEYUP};
+    ev.key.keysym.sym=code;
+    ev.key.keysym.scancode=SDL_GetScancodeFromKey(code);
+    dispatch(ev);
+    pump();
+}
+static void tap_key(SDL_Keycode code) { key(code,true);key(code,false); }
+static void configure(void) {
+    tap_button(SDL_CONTROLLER_BUTTON_RIGHTSTICK);
+    tap_button(SDL_CONTROLLER_BUTTON_DPAD_UP);
+    tap_button(SDL_CONTROLLER_BUTTON_DPAD_UP);
+    tap_button(SDL_CONTROLLER_BUTTON_A);
+    tap_button(SDL_CONTROLLER_BUTTON_A);
+    VERIFY(game.controlMenu && game.padColumn && game.selection==FACE_A);
+    tap_button(SDL_CONTROLLER_BUTTON_A);
+    VERIFY(game.capturing);
+    tap_button(SDL_CONTROLLER_BUTTON_X);
+    VERIFY(!game.capturing && physical(FACE_A)==SDL_CONTROLLER_BUTTON_X);
+    VERIFY(physical(FACE_Y)==SDL_CONTROLLER_BUTTON_B && bindings.layout==PERSONAL);
+    tap_button(SDL_CONTROLLER_BUTTON_DPAD_DOWN);
+    tap_button(SDL_CONTROLLER_BUTTON_A);
+    axis(SDL_CONTROLLER_AXIS_TRIGGERLEFT,30000);
+    axis(SDL_CONTROLLER_AXIS_TRIGGERLEFT,-32768);
+    VERIFY(!game.capturing && physical(FACE_B)==TRIGGER_L);
+    tap_button(SDL_CONTROLLER_BUTTON_DPAD_LEFT);
+    tap_button(SDL_CONTROLLER_BUTTON_A);
+    tap_key(SDLK_m);
+    VERIFY(game.capturing);
+    tap_key(SDLK_x);
+    VERIFY(!game.capturing && bindings.key[FACE_A]==SDLK_z && bindings.key[FACE_B]==SDLK_x);
+    tap_key(SDLK_DOWN);
+    tap_key(SDLK_x);
+    tap_key(SDLK_ESCAPE);
+    VERIFY(!game.capturing && game.controlMenu && bindings_valid(&bindings));
+    for (int i=0;i<3;i++) tap_button(SDL_CONTROLLER_BUTTON_B);
+    VERIFY(!game.paused);
+    key(SDLK_x,true);VERIFY(game.held==PAD_B);
+    key(SDLK_x,false);VERIFY(!game.held);
+    button(SDL_CONTROLLER_BUTTON_X,true);VERIFY(game.padHeld==PAD_A);
+    button(SDL_CONTROLLER_BUTTON_X,false);
+    axis(SDL_CONTROLLER_AXIS_TRIGGERLEFT,30000);VERIFY(game.padHeld==PAD_B);
+    axis(SDL_CONTROLLER_AXIS_TRIGGERLEFT,-32768);
+    tap_key(SDLK_F4);VERIFY(bindings.layout==LABELS);
+    tap_key(SDLK_F4);VERIFY(bindings.layout==POSITIONS);
+    tap_key(SDLK_F4);VERIFY(physical(FACE_A)==SDL_CONTROLLER_BUTTON_X);
+    tap_key(SDLK_ESCAPE);tap_key(SDLK_UP);tap_key(SDLK_UP);tap_key(SDLK_RETURN);tap_key(SDLK_RETURN);
+    tap_key(SDLK_UP);tap_key(SDLK_UP);
+    VERIFY(game.controlMenu && game.selection==KEY_RESET);
+    tap_key(SDLK_x);
+    VERIFY(bindings.layout==LABELS && bindings.key[FACE_A]==SDLK_z);
+    tap_key(SDLK_LEFT);tap_key(SDLK_x);
+    VERIFY(!memcmp(&bindings,&initialKeys,sizeof bindings));
+    for (int i=0;i<3;i++) tap_key(SDLK_ESCAPE);
+    VERIFY(!game.paused);
+}
+
 static void exercise(unsigned product,const char *name) {
     SDL_VirtualJoystickDesc v={.version=SDL_VIRTUAL_JOYSTICK_DESC_VERSION,
         .type=SDL_JOYSTICK_TYPE_GAMECONTROLLER,
@@ -69,7 +126,7 @@ static void exercise(unsigned product,const char *name) {
     VERIFY(game.pad && SDL_GameControllerGetVendor(game.pad)==0x045e);
     VERIFY(SDL_GameControllerGetProduct(game.pad)==product);
     check_import_screen();
-    game.positions=false;
+    bindings=initialKeys;
     axis(SDL_CONTROLLER_AXIS_TRIGGERLEFT,-32768);
     axis(SDL_CONTROLLER_AXIS_TRIGGERRIGHT,-32768);
     game.startup=true;
@@ -121,8 +178,11 @@ static void exercise(unsigned product,const char *name) {
     VERIFY(!game.graphicsMenu && game.selection==GRAPHICS && game.paused);
     for (int j=0;j<GRAPHICS;j++) tap_button(SDL_CONTROLLER_BUTTON_DPAD_UP);
     tap_button(SDL_CONTROLLER_BUTTON_DPAD_UP); VERIFY(game.selection==EXIT_GAME);
-    tap_button(SDL_CONTROLLER_BUTTON_DPAD_UP); VERIFY(game.selection==PAD_LAYOUT);
-    tap_button(SDL_CONTROLLER_BUTTON_A); VERIFY(game.positions && game.paused);
+    tap_button(SDL_CONTROLLER_BUTTON_DPAD_UP); VERIFY(game.selection==OPTIONS);
+    tap_button(SDL_CONTROLLER_BUTTON_A); VERIFY(game.optionsMenu);
+    tap_button(SDL_CONTROLLER_BUTTON_DPAD_DOWN);
+    tap_button(SDL_CONTROLLER_BUTTON_A); VERIFY(bindings.layout==POSITIONS && game.paused);
+    tap_button(SDL_CONTROLLER_BUTTON_B); VERIFY(!game.optionsMenu && game.paused);
     tap_button(SDL_CONTROLLER_BUTTON_B); VERIFY(!game.paused);
     button(SDL_CONTROLLER_BUTTON_A,true); VERIFY(game.padHeld==PAD_B);
     button(SDL_CONTROLLER_BUTTON_B,true); VERIFY(game.padHeld==(PAD_A|PAD_B));
@@ -132,12 +192,13 @@ static void exercise(unsigned product,const char *name) {
     button(SDL_CONTROLLER_BUTTON_Y,false);
     button(SDL_CONTROLLER_BUTTON_X,true); VERIFY(game.padHeld==PAD_Y);
     button(SDL_CONTROLLER_BUTTON_X,false);
+    configure();
     button(SDL_CONTROLLER_BUTTON_LEFTSHOULDER,true);
     SDL_JoystickClose(joy);
     VERIFY(SDL_JoystickDetachVirtual(which)==0);
     pump();
     VERIFY(game.paused && !game.padHeld && !game.padFast && !game.pad);
-    printf("PASS %s (045e:%04x) picker, startup, buttons, analog, triggers, menus, disconnect\n",name,product);
+    printf("PASS %s (045e:%04x) picker, buttons, analog, triggers, swaps, resets, menus, disconnect\n",name,product);
 }
 
 int main(void) {

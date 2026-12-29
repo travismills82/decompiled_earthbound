@@ -19,7 +19,7 @@ python3 scripts/sources.py
 
 The build uses `native/ppu.cmake` to insert hooks into a build-directory copy of the pinned PPU renderer. The adapter checks the source digest before applying the hooks. The checkout and recovered C sources are left unchanged. If you change the upstream renderer itself, review the hooks against the new revision. The source browser builds the unmodified renderer with `EB_SOURCE_INDEX=ON` so its links still refer to the recovered file and line numbers.
 
-The [graphics guide](TEXTURES.md) covers the shared shader, texture file format and optional Python editor. Pillow is needed only for PNG work and the editing tests.
+Both builds include the Postcard 8× generator. It runs after a local cartridge import. The [graphics guide](TEXTURES.md) covers the shared shader, texture file format and optional Python editor. Pillow is needed only for PNG work and the editing tests.
 
 ### Linux
 
@@ -100,4 +100,4 @@ python3 scripts/package.py
 (cd dist && sha256sum -c SHA256SUMS)
 ```
 
-The Linux tarball contains the executable, the texture editor, docs and dependency notices. The project ZIP is assembled from an explicit list of text files. It excludes the build tree, upstream checkout, cartridge, converted cache, extracted resources, signing files, test screenshots, tile captures, custom packs and saves. Extract with a tool that preserves shell script permissions. Keep private data and the signing identity out of published packages. See [credits](CREDITS.md) and the [test record](TESTING.md).
+The Linux tarball contains the executable with the pack generator, the texture editor, docs and dependency notices. The project ZIP is assembled from an explicit list of text files. It excludes the build tree, upstream checkout, cartridge, converted cache, extracted resources, signing files, test screenshots, tile captures, custom packs and saves. Extract with a tool that preserves shell script permissions. Keep private data and the signing identity out of published packages. See [credits](CREDITS.md) and the [test record](TESTING.md).

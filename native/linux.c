@@ -1,5 +1,6 @@
 #include "player.h"
 #include "overlay.h"
+#include "controls.h"
 #include "smooth_gl.h"
 #include <errno.h>
 #include <fcntl.h>
@@ -21,13 +22,16 @@ typedef struct {
     SDL_Texture *texture;
     SDL_Texture *scaled;
     unsigned scaleFactor;
-    bool graphicsMenu;
+    bool graphicsMenu,optionsMenu,controlMenu,capturing,padColumn;
+    Uint64 captureUntil;
+    uint32_t padDown,physicalHeld;
+    SDL_Keycode keysDown[SDL_NUM_SCANCODES];
     const char *dataDir,*packPath,*lastRenderer;
     SDL_GameController *pad;
     SDL_AudioDeviceID audio;
     bool done,paused,wide,fullscreen,muted,fast,tab,ignorePad,unfocused;
-    uint16_t held,pressed,padHeld,padPressed;
-    bool padFast,startup,stats,positions;
+    uint16_t held,pressed,padHeld;
+    bool padFast,startup,stats;
     int selection;
     const char *status;
     Uint64 expires;
@@ -46,14 +50,15 @@ static void usage(void) {
          "  EarthBound [--rom FILE] [--data-dir DIR] [--import-only]\n"
          "             [--fullscreen] [--wide | --classic] [--mute] [--resume | --title] [--stats]\n"
          "             [--snes-layout] [--import-save FILE] [--export-save NEW_FILE]\n"
-         "             [--textures original|4x|PACK.ebhd] [--dump-tiles NEW_FILE.ebtiles]\n"
-         "  F2 cycles Original, Smooth 4X and an installed HD pack. F3 reloads the pack.\n"
+         "             [--textures original|4x|postcard|PACK.ebhd] [--dump-tiles NEW_FILE.ebtiles]\n"
+         "  --make-postcard NEW_FILE.ebhd builds the 8X pack from your import and exits.\n"
+         "  F2 cycles graphics. F3 reloads your pack. Pause > Options to remap controls.\n"
          "  Drop an .ebhd onto a running game to import it. Captures finish on normal exit.\n"
          "  --import-save replaces all three slots after verification and backs up existing SRAM.\n"
          "  --export-save creates a new .srm without overwriting anything.\n"
          "  Arrows to move, X to confirm, Z to cancel, Enter to start, Esc to pause.\n"
          "  Xbox A confirms, B cancels, Menu starts, View selects, right stick click pauses.\n"
-         "  Hold RT for 3x speed. F4 swaps between Xbox labels and SNES button positions.");
+         "  Hold RT for 3x speed. F4 switches Xbox, SNES and saved custom layouts.");
 }
 
 static char *pick_file(bool textures) {
@@ -239,9 +244,11 @@ static void silence(void) {
 static void pause_play(bool paused) {
     if (game.startup && !paused) { game.done=true;return; }
     game.selection=0;
-    game.graphicsMenu=false;
+    game.graphicsMenu=game.optionsMenu=game.controlMenu=game.capturing=false;
+    game.padDown=game.physicalHeld=0;
+    memset(game.keysDown,0,sizeof game.keysDown);
     game.paused=paused;
-    game.held=game.pressed=game.padHeld=game.padPressed=0;
+    game.held=game.pressed=game.padHeld=0;
     game.ignorePad=true;
     game.fast=game.tab=game.padFast=false;
     SDL_ShowCursor(paused?SDL_ENABLE:SDL_DISABLE);
@@ -272,18 +279,61 @@ static void toggle_mute(void) {
     notify(game.muted?"SOUND OFF":"SOUND ON");
 }
 
-static void layout(void) {
-    game.positions=!game.positions;
-    game.padHeld=game.padPressed=0;
-    game.ignorePad=true;
-    notify(game.positions?"SNES POSITIONS":"XBOX LABELS");
+static void save_bindings(const char *message) {
+    game.padHeld=game.held=game.pressed=0;
+    game.padDown=0;game.ignorePad=true;
+    game.tab=game.padFast=false;
+    memset(game.keysDown,0,sizeof game.keysDown);
+    if (game.dataDir && !eb_store_controls(&bindings,sizeof bindings)) notify("COULD NOT SAVE CONTROLS");
+    else notify(message);
 }
 
-enum { RESUME,SAVE,LOAD,DISPLAY,GRAPHICS,SCREEN,MUTE,PAD_LAYOUT,EXIT_GAME,MENU_COUNT };
-enum { ART_ORIGINAL,ART_SMOOTH,ART_PACK,ART_IMPORT,ART_RELOAD,ART_BACK,ART_COUNT };
-enum { MENU_TOP=35,MENU_GAP=17,MENU_HEIGHT=15,ART_TOP=58,ART_GAP=21,ART_HEIGHT=18 };
+static void layout(void) {
+    bool haveCustom=memcmp(bindings.pad,initialKeys.pad,sizeof bindings.pad)!=0;
+    bindings.layout=(bindings.layout+1)%(haveCustom?3:2);
+    save_bindings(bindings.layout==POSITIONS?"SNES POSITIONS":
+                  bindings.layout==PERSONAL?"CUSTOM GAMEPAD":"XBOX LABELS");
+}
+
+enum { RESUME,SAVE,LOAD,DISPLAY,GRAPHICS,SCREEN,MUTE,OPTIONS,EXIT_GAME,MENU_COUNT };
+enum { ART_ORIGINAL,ART_SMOOTH,ART_PACK,ART_POSTCARD,ART_IMPORT,ART_RELOAD,ART_BACK,ART_COUNT };
+enum { OPT_CONTROLS,OPT_LAYOUT,OPT_GRAPHICS,OPT_PACK,OPT_BACK,OPT_COUNT };
+enum { MENU_TOP=35,MENU_GAP=17,MENU_HEIGHT=15,ART_TOP=52,ART_GAP=20,ART_HEIGHT=17,
+       OPT_TOP=57,OPT_GAP=24,OPT_HEIGHT=20,KEY_TOP=34,KEY_GAP=11,
+       KEY_RESET=ACTIONS,KEY_BACK,KEY_COUNT };
+static void cancel_bind(void) {
+    game.capturing=false;
+    game.ignorePad=true;
+    game.padDown=0;
+}
+static void rebind(int code) {
+    if (!bind_input(game.selection,game.padColumn,code)) {
+        notify(game.padColumn?"USE A STANDARD GAMEPAD BUTTON":"RESERVED KEY. TRY ANOTHER");
+        return;
+    }
+    cancel_bind();
+    save_bindings("CONTROLS SAVED");
+}
+static void edit_control(void) {
+    if (game.selection==KEY_BACK) {
+        game.controlMenu=false;
+        game.selection=OPT_CONTROLS;
+    } else if (game.selection==KEY_RESET) {
+        if (game.padColumn) {
+            bindings.layout=LABELS;
+            memcpy(bindings.pad,initialKeys.pad,sizeof bindings.pad);
+        } else memcpy(bindings.key,initialKeys.key,sizeof bindings.key);
+        save_bindings(game.padColumn?"GAMEPAD RESET":"KEYBOARD RESET");
+    } else {
+        game.capturing=true;
+        game.captureUntil=SDL_GetTicks64()+12000;
+        game.ignorePad=true;
+        game.status=NULL;
+    }
+}
 
 static const char *art_name(void) {
+    if (eb_graphics==EB_POSTCARD) return "POSTCARD 8X";
     if (eb_graphics==EB_SMOOTH) return "SMOOTH 4X";
     if (eb_graphics==EB_CUSTOM)
         return eb_hd_scale==8 ? "PACK 8X":eb_hd_scale==4 ? "PACK 4X":"PACK 2X";
@@ -315,7 +365,7 @@ static HdResult load_pack(void) {
 }
 
 static void choose_art(EbGraphics mode) {
-    if (!eb_hd_select(mode)) { notify("IMPORT A PACK FIRST");return; }
+    if (!eb_hd_select(mode)) { notify(mode==EB_POSTCARD?"CANNOT BUILD POSTCARD 8X":"LOAD A PACK FIRST");return; }
     if (!game.startup && eb_frames) platform_render_frame(NULL);
     notify(art_name());
     if (game.dataDir && !game.packPath && !eb_store_graphics(mode))
@@ -338,17 +388,40 @@ static void apply_pack(const char *path) {
 static void cycle_art(void) {
     if (eb_graphics==EB_ORIGINAL) choose_art(EB_SMOOTH);
     else if (eb_graphics==EB_SMOOTH && eb_hd_count) choose_art(EB_CUSTOM);
+    else if (eb_graphics!=EB_POSTCARD) choose_art(EB_POSTCARD);
     else choose_art(EB_ORIGINAL);
 }
 
 static void leave_art(void) {
     game.graphicsMenu=false;
-    game.selection=GRAPHICS;
+    game.selection=game.optionsMenu?OPT_GRAPHICS:GRAPHICS;
 }
 
 static void go_back(void) {
-    if (game.graphicsMenu) leave_art();
+    if (game.capturing) { cancel_bind();notify("CANCELLED"); }
+    else if (game.controlMenu) { game.controlMenu=false;game.selection=OPT_CONTROLS; }
+    else if (game.graphicsMenu) leave_art();
+    else if (game.optionsMenu) { game.optionsMenu=false;game.selection=game.startup?2:OPTIONS; }
     else pause_play(!game.paused);
+}
+
+static void pick_pack(void) {
+    char *path=pick_file(true);
+    if (!path) notify("DROP AN .EBHD ONTO THE GAME");
+    else if (*path) apply_pack(path);
+    free(path);
+}
+
+static void select_options(void) {
+    switch (game.selection) {
+        case OPT_CONTROLS:
+            game.controlMenu=true;game.padColumn=game.pad!=NULL;game.selection=0;
+            game.status=NULL;break;
+        case OPT_LAYOUT: layout();break;
+        case OPT_GRAPHICS: game.graphicsMenu=true;game.selection=(int)eb_graphics;break;
+        case OPT_PACK: pick_pack();break;
+        case OPT_BACK: go_back();break;
+    }
 }
 
 static void select_art(void) {
@@ -356,22 +429,20 @@ static void select_art(void) {
         case ART_ORIGINAL: choose_art(EB_ORIGINAL);break;
         case ART_SMOOTH: choose_art(EB_SMOOTH);break;
         case ART_PACK: choose_art(EB_CUSTOM);break;
-        case ART_IMPORT: {
-            char *path=pick_file(true);
-            if (!path) notify("DROP AN .EBHD ONTO THE GAME");
-            else if (*path) apply_pack(path);
-            free(path);
-            break;
-        }
+        case ART_POSTCARD: choose_art(EB_POSTCARD);break;
+        case ART_IMPORT: pick_pack();break;
         case ART_RELOAD: apply_pack(NULL);break;
         case ART_BACK: leave_art();break;
     }
 }
 
 static void select_item(void) {
+    if (game.controlMenu) { edit_control();return; }
     if (game.graphicsMenu) { select_art();return; }
+    if (game.optionsMenu) { select_options();return; }
     if (game.startup) {
-        if (game.selection==2) { game.done=true; return; }
+        if (game.selection==3) { game.done=true; return; }
+        if (game.selection==2) { game.optionsMenu=true;game.selection=0;return; }
         if (game.selection==0 && !eb_snapshot(true,true)) {
             notify("SUSPEND SAVE UNAVAILABLE");
             game.selection=1;
@@ -389,7 +460,7 @@ static void select_item(void) {
         case GRAPHICS: game.graphicsMenu=true;game.selection=(int)eb_graphics;break;
         case SCREEN: fullscreen(!game.fullscreen);break;
         case MUTE: toggle_mute();break;
-        case PAD_LAYOUT: layout();break;
+        case OPTIONS: game.optionsMenu=true;game.selection=0;break;
         case EXIT_GAME: game.done=true;break;
     }
 }
@@ -401,10 +472,10 @@ static void draw_menu(void) {
     box(r,78,10,196,200,NIGHT);
     centered(r,176,16,"PAUSED",2,GOLD);
     const char *titles[MENU_COUNT]={
-        "RESUME","QUICK SAVE","QUICK LOAD","VIEW","GRAPHICS","FULLSCREEN","SOUND","GAMEPAD","QUIT"
+        "RESUME","QUICK SAVE","QUICK LOAD","VIEW","GRAPHICS","FULLSCREEN","SOUND","OPTIONS","QUIT"
     };
     const char *notes[MENU_COUNT]={
-        "ESC","F5","F8",game.wide?"16:9":"4:3",art_name(),game.fullscreen?"ON":"OFF",game.muted?"OFF":"ON",game.positions?"SNES":"XBOX",""
+        "ESC","F5","F8",game.wide?"16:9":"4:3",art_name(),game.fullscreen?"ON":"OFF",game.muted?"OFF":"ON","CONTROLS",""
     };
     for (int i=0;i<MENU_COUNT;i++) {
         int y=MENU_TOP+i*MENU_GAP;
@@ -422,9 +493,9 @@ static void draw_startup(void) {
     starfield(r,352,224);
     emblem(r,176,44,2);
     centered(r,176,88,"EARTHBOUND",3,GOLD);
-    const char *names[]={"CONTINUE","START FROM TITLE","QUIT"};
-    for (int i=0;i<3;++i) {
-        int y=124+26*i;
+    const char *names[]={"CONTINUE","START FROM TITLE","OPTIONS","QUIT"};
+    for (int i=0;i<4;++i) {
+        int y=117+25*i;
         bool selected=i==game.selection;
         box(r,89,y,174,21,selected?MINT:PLUM);
         centered(r,176,y+7,names[i],1,selected?NIGHT:WHITE);
@@ -437,10 +508,11 @@ static void draw_art(void) {
     box(r,65,12,222,197,0x394362);
     box(r,66,13,220,195,NIGHT);
     centered(r,176,23,"GRAPHICS",2,GOLD);
-    char summary[48]="IMPORT AN .EBHD TO USE A PACK";
-    if (eb_hd_count) snprintf(summary,sizeof summary,"%uX HD PACK   %u TILES",eb_hd_scale,eb_hd_count);
+    char summary[48]="BUILD POSTCARD FROM YOUR IMPORT";
+    if (eb_graphics==EB_POSTCARD) snprintf(summary,sizeof summary,"POSTCARD 8X   %u TILES",eb_postcard_count);
+    else if (eb_hd_count) snprintf(summary,sizeof summary,"%uX HD PACK   %u TILES",eb_custom_scale,eb_hd_count);
     centered(r,176,43,summary,1,LILAC);
-    const char *names[]={"ORIGINAL","SMOOTH 4X","CUSTOM PACK","IMPORT PACK","RELOAD PACK","BACK"};
+    const char *names[]={"ORIGINAL","SMOOTH 4X","CUSTOM PACK","POSTCARD 8X","LOAD HD TEXTURE PACK","RELOAD PACK","BACK"};
     for (int i=0;i<ART_COUNT;i++) {
         int y=ART_TOP+i*ART_GAP;
         bool current=i==game.selection;
@@ -451,6 +523,76 @@ static void draw_art(void) {
         if (i==ART_RELOAD) label(r,248,y+6,"F3",1,current?NIGHT:LILAC);
     }
     centered(r,176,190,"F2 SWITCHES GRAPHICS",1,LILAC);
+}
+
+static void draw_options(void) {
+    SDL_Renderer *r=game.renderer;
+    box(r,45,18,262,185,0x394362);
+    box(r,46,19,260,183,NIGHT);
+    centered(r,176,29,"OPTIONS",2,GOLD);
+    const char *names[]={"CONFIGURE CONTROLS","GAMEPAD LAYOUT","GRAPHICS","LOAD HD TEXTURE PACK","BACK"};
+    for (int i=0;i<OPT_COUNT;i++) {
+        int y=OPT_TOP+i*OPT_GAP;
+        bool on=i==game.selection;
+        box(r,60,y,232,OPT_HEIGHT,on?MINT:PLUM);
+        label(r,74,y+7,names[i],1,on?NIGHT:WHITE);
+        if (on) label(r,64,y+7,">",1,NIGHT);
+        const char *info=i==OPT_LAYOUT?layout_title():i==OPT_GRAPHICS?art_name():"";
+        label(r,283-(int)strlen(info)*6,y+7,info,1,on?NIGHT:LILAC);
+    }
+    centered(r,176,184,"CHANGES SAVE AUTOMATICALLY",1,LILAC);
+}
+
+static const char *key_name(SDL_Keycode code,char name[20]) {
+    switch (code) {
+        case SDLK_LSHIFT: return "SHIFT";
+        case SDLK_RETURN: return "ENTER";
+        case SDLK_BACKQUOTE: return "GRAVE";
+        case SDLK_EQUALS:return "EQUALS";
+        case SDLK_COMMA:return "COMMA";
+        case SDLK_SEMICOLON:return "SEMICOLON";
+        case SDLK_QUOTE:return "QUOTE";
+        case SDLK_BACKSLASH:return "BACKSLASH";
+        case SDLK_LEFTBRACKET:return "L BRACKET";
+        case SDLK_RIGHTBRACKET:return "R BRACKET";
+    }
+    const char *s=SDL_GetKeyName(code);
+    if (s && *s && strlen(s)<=14) {
+        SDL_strlcpy(name,s,20);
+        SDL_strupr(name);
+        if (strspn(name,"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 .+-/")==strlen(name)) return name;
+    }
+    snprintf(name,20,"KEY %d",(int)SDL_GetScancodeFromKey(code));
+    return name;
+}
+
+static void draw_controls(void) {
+    SDL_Renderer *r=game.renderer;
+    box(r,21,3,310,218,0x394362);
+    box(r,22,4,308,216,NIGHT);
+    centered(r,176,9,"CONTROLS",1,GOLD);
+    label(r,36,23,"ACTION",1,LILAC);
+    centered(r,169,23,"KEYBOARD",1,game.padColumn?LILAC:MINT);
+    centered(r,270,23,"GAMEPAD",1,game.padColumn?MINT:LILAC);
+    for (int i=0;i<=KEY_RESET;i++) {
+        int y=KEY_TOP+i*KEY_GAP;
+        bool on=game.selection==i;
+        if (on) box(r,29,y,294,10,0x30375b);
+        label(r,36,y+2,i==KEY_RESET?"DEFAULTS":actionNames[i],1,on?GOLD:WHITE);
+        for (int col=0;col<2;col++) {
+            int cx=col?270:169;
+            bool active=on && col==(int)game.padColumn;
+            char name[20];
+            const char *value=i==KEY_RESET?"RESET":col?pad_name(physical(i)):key_name(bindings.key[i],name);
+            if (active && game.capturing) value=col?"PRESS BUTTON":"PRESS KEY";
+            box(r,cx-49,y,98,10,active?(game.capturing?GOLD:MINT):PLUM);
+            centered(r,cx,y+2,value,1,active?NIGHT:WHITE);
+        }
+    }
+    int y=KEY_TOP+KEY_BACK*KEY_GAP;
+    box(r,29,y,294,11,game.selection==KEY_BACK?MINT:PLUM);
+    centered(r,176,y+2,"BACK",1,game.selection==KEY_BACK?NIGHT:WHITE);
+    centered(r,176,211,game.capturing?"ESC CANCELS   DUPLICATES SWAP":"LEFT / RIGHT CHOOSES INPUT    X / A EDITS",1,LILAC);
 }
 
 static bool scaled_copy(unsigned s, const uint16_t *pixels,SDL_Rect src,SDL_Rect dst) {
@@ -470,7 +612,7 @@ static bool scaled_copy(unsigned s, const uint16_t *pixels,SDL_Rect src,SDL_Rect
 static void draw_game(SDL_Rect src,SDL_Rect dst,int height) {
     const char *path="Original";
     bool ok=false;
-    if (eb_graphics==EB_CUSTOM) {
+    if (eb_hd_active()) {
         ok=scaled_copy(eb_hd_scale,eb_hd_pixels,src,dst);
         path=art_name();
     } else {
@@ -516,13 +658,16 @@ static void draw(void) {
         ink(r,NIGHT,145); SDL_RenderFillRect(r,NULL);
     }
     overlay_begin();
-    if (game.startup) draw_startup();
+    if (game.controlMenu) draw_controls();
     else if (game.graphicsMenu) draw_art();
+    else if (game.optionsMenu) draw_options();
+    else if (game.startup) draw_startup();
     else if (game.paused) draw_menu();
     if (game.status && SDL_GetTicks64()<game.expires) {
         int width=(int)strlen(game.status)*6+16;
-        box(r,176-width/2,201,width,18,NIGHT);
-        centered(r,176,207,game.status,1,MINT);
+        int top=game.controlMenu?2:201;
+        box(r,176-width/2,top,width,18,NIGHT);
+        centered(r,176,top+6,game.status,1,MINT);
     }
     if (game.fast) {
         box(r,317,6,27,16,NIGHT);
@@ -532,66 +677,73 @@ static void draw(void) {
     SDL_RenderPresent(r);
 }
 
-static unsigned key_bit(SDL_Keycode key) {
-    switch (key) {
-        case SDLK_UP: return PAD_UP;
-        case SDLK_DOWN: return PAD_DOWN;
-        case SDLK_LEFT: return PAD_LEFT;
-        case SDLK_RIGHT: return PAD_RIGHT;
-        case SDLK_x: case SDLK_SPACE:return PAD_A;
-        case SDLK_z:return PAD_B;
-        case SDLK_s:return PAD_X;
-        case SDLK_a:return PAD_Y;
-        case SDLK_q:return PAD_L;
-        case SDLK_w:return PAD_R;
-        case SDLK_RETURN: case SDLK_KP_ENTER:return PAD_START;
-        case SDLK_RSHIFT: case SDLK_LSHIFT:return PAD_SELECT;
-    }
-    return 0;
+static void change_selection(int delta) {
+    int count=game.controlMenu?KEY_COUNT:game.graphicsMenu?ART_COUNT:
+        game.optionsMenu?OPT_COUNT:game.startup?4:MENU_COUNT;
+    game.selection=(game.selection+count+delta)%count;
 }
 
-static void change_selection(int delta) {
-    int count=game.startup?3:game.graphicsMenu?ART_COUNT:MENU_COUNT;
-    game.selection=(game.selection+count+delta)%count;
+static void menu_input(unsigned bit) {
+    if (bit&PAD_B) go_back();
+    else if (bit&PAD_UP) change_selection(-1);
+    else if (bit&PAD_DOWN) change_selection(1);
+    else if (bit&(PAD_A|PAD_START)) select_item();
+    else if (bit&(PAD_LEFT|PAD_RIGHT)) {
+        if (game.controlMenu) game.padColumn=!game.padColumn;
+        else if (game.optionsMenu && !game.graphicsMenu && game.selection==OPT_LAYOUT) layout();
+        else if (!game.graphicsMenu && !game.optionsMenu && !game.startup &&
+                 game.selection>=DISPLAY && game.selection<=MUTE) select_item();
+    }
 }
 
 static void keyboard(SDL_KeyboardEvent ev) {
     SDL_Keycode k=ev.keysym.sym;
-    unsigned bit=key_bit(k);
+    unsigned sc=ev.keysym.scancode;
+    if (!sc) sc=(unsigned)SDL_GetScancodeFromKey(k);
+    if (sc>=SDL_NUM_SCANCODES) return;
     if (ev.type==SDL_KEYUP) {
-        game.held&=~bit;
-        if (k==SDLK_TAB) game.tab=false;
+        if (!game.keysDown[sc]) return;
+        game.keysDown[sc]=0;
+        unsigned held=0;
+        for (int i=0;i<SDL_NUM_SCANCODES;i++)
+            if (game.keysDown[i]) held|=mapped_key(game.keysDown[i],false);
+        game.held=held&~(ACT_FAST|ACT_PAUSE);
+        game.tab=(held&ACT_FAST)!=0;
         return;
     }
     if (ev.repeat) return;
+    unsigned bit=mapped_key(k,game.paused);
     if (k==SDLK_ESCAPE) go_back();
-    else if (!game.startup && k==SDLK_F2) cycle_art();
+    else if (game.capturing) {
+        if (!game.padColumn) rebind(k);
+    } else if (!game.startup && k==SDLK_F2) cycle_art();
     else if (!game.startup && k==SDLK_F3) apply_pack(NULL);
-    else if (k==SDLK_p) toggle_pause();
     else if (k==SDLK_F11 || (k==SDLK_RETURN && (ev.keysym.mod&KMOD_ALT))) fullscreen(!game.fullscreen);
-    else if (!game.startup && (k==SDLK_F5 || k==SDLK_F6)) snapshot(false);
-    else if (!game.startup && (k==SDLK_F7 || k==SDLK_F8)) snapshot(true);
+    else if (!game.startup && !game.controlMenu && (k==SDLK_F5 || k==SDLK_F6)) snapshot(false);
+    else if (!game.startup && !game.controlMenu && (k==SDLK_F7 || k==SDLK_F8)) snapshot(true);
     else if (k==SDLK_m) toggle_mute();
     else if (k==SDLK_F4) layout();
     else if (k==SDLK_F9) {game.wide=!game.wide;notify(game.wide?"WIDE 16:9":"CLASSIC 4:3");}
-    else if (game.paused) {
-        if (bit==PAD_B) go_back();
-        else if (bit==PAD_UP || bit==PAD_DOWN) change_selection(bit==PAD_UP?-1:1);
-        else if (bit==PAD_A || bit==PAD_START || ((bit==PAD_LEFT || bit==PAD_RIGHT) &&
-            !game.graphicsMenu && game.selection>=DISPLAY && game.selection<=PAD_LAYOUT)) select_item();
-    } else if (k==SDLK_TAB) { game.tab=true;silence(); }
-    else { game.held|=bit; game.pressed|=bit; }
+    else if (bit==ACT_PAUSE) toggle_pause();
+    else if (game.paused) menu_input(bit);
+    else if (bit) {
+        game.keysDown[sc]=k;
+        if (bit==ACT_FAST) { game.tab=true;silence(); }
+        else { game.held|=bit;game.pressed|=bit; }
+    }
 }
 
 static void connect_pad(bool pause_on_loss) {
     if (game.pad && SDL_GameControllerGetAttached(game.pad)) return;
     if (game.pad) {
+        if (game.capturing && game.padColumn) cancel_bind();
         SDL_GameControllerClose(game.pad);
         if (pause_on_loss && !game.paused) pause_play(true);
         notify("CONTROLLER DISCONNECTED");
     }
     game.pad=NULL;
-    game.padHeld=game.padPressed=0;
+    game.padDown=game.physicalHeld=0;
+    game.padHeld=0;
     game.padFast=false;
     for (int i=0;i<SDL_NumJoysticks();i++) {
         if (SDL_IsGameController(i) && (game.pad=SDL_GameControllerOpen(i))) {
@@ -603,62 +755,55 @@ static void connect_pad(bool pause_on_loss) {
     }
 }
 
-static uint16_t controller_bit(int button) {
-    static const uint16_t bits[SDL_CONTROLLER_BUTTON_MAX]={
-        [SDL_CONTROLLER_BUTTON_A]=PAD_A, [SDL_CONTROLLER_BUTTON_B]=PAD_B,
-        [SDL_CONTROLLER_BUTTON_X]=PAD_X, [SDL_CONTROLLER_BUTTON_Y]=PAD_Y,
-        [SDL_CONTROLLER_BUTTON_START]=PAD_START, [SDL_CONTROLLER_BUTTON_BACK]=PAD_SELECT,
-        [SDL_CONTROLLER_BUTTON_LEFTSHOULDER]=PAD_L, [SDL_CONTROLLER_BUTTON_RIGHTSHOULDER]=PAD_R,
-        [SDL_CONTROLLER_BUTTON_DPAD_UP]=PAD_UP, [SDL_CONTROLLER_BUTTON_DPAD_DOWN]=PAD_DOWN,
-        [SDL_CONTROLLER_BUTTON_DPAD_LEFT]=PAD_LEFT, [SDL_CONTROLLER_BUTTON_DPAD_RIGHT]=PAD_RIGHT
-    };
-    if ((unsigned)button>=SDL_CONTROLLER_BUTTON_MAX) return 0;
-    unsigned bit=bits[button];
-    if (game.positions && !game.paused) {
-        if (bit==PAD_B) return PAD_A;
-        if (bit==PAD_A) return PAD_B;
-        if (bit==PAD_X) return PAD_Y;
-        if (bit==PAD_Y) return PAD_X;
-    }
-    return bit;
-}
-
-static uint16_t direction(int value,int negative,int positive) {
-    if (value< -((game.padHeld&negative)?9800:15700)) return negative;
-    if (value> ((game.padHeld&positive)?9800:15700)) return positive;
+#define PHYS(code) (1u<<(code))
+static uint32_t direction(int value,int negative,int positive) {
+    if (value< -((game.physicalHeld&PHYS(negative))?9800:15700)) return PHYS(negative);
+    if (value> ((game.physicalHeld&PHYS(positive))?9800:15700)) return PHYS(positive);
     return 0;
 }
 
 static void controller(void) {
     SDL_GameController *pad=game.pad;
     if (!pad || game.unfocused) return;
-    uint16_t current=game.padPressed;
-    game.padPressed=0;
-    for (int i=0;i<SDL_CONTROLLER_BUTTON_MAX;i++)
-        if (SDL_GameControllerGetButton(pad,i)) current|=controller_bit(i);
-    if (!(current&PAD_DPAD)) {
-        current|=direction(SDL_GameControllerGetAxis(pad,SDL_CONTROLLER_AXIS_LEFTX),PAD_LEFT,PAD_RIGHT);
-        current|=direction(SDL_GameControllerGetAxis(pad,SDL_CONTROLLER_AXIS_LEFTY),PAD_UP,PAD_DOWN);
+    uint32_t raw=game.padDown;
+    game.padDown=0;
+    for (int i=0;i<=SDL_CONTROLLER_BUTTON_DPAD_RIGHT;i++)
+        if (SDL_GameControllerGetButton(pad,i)) raw|=PHYS(i);
+    uint32_t arrows=PHYS(SDL_CONTROLLER_BUTTON_DPAD_UP)|PHYS(SDL_CONTROLLER_BUTTON_DPAD_DOWN)|
+                    PHYS(SDL_CONTROLLER_BUTTON_DPAD_LEFT)|PHYS(SDL_CONTROLLER_BUTTON_DPAD_RIGHT);
+    if (!(raw&arrows)) {
+        raw|=direction(SDL_GameControllerGetAxis(pad,SDL_CONTROLLER_AXIS_LEFTX),
+                       SDL_CONTROLLER_BUTTON_DPAD_LEFT,SDL_CONTROLLER_BUTTON_DPAD_RIGHT);
+        raw|=direction(SDL_GameControllerGetAxis(pad,SDL_CONTROLLER_AXIS_LEFTY),
+                       SDL_CONTROLLER_BUTTON_DPAD_UP,SDL_CONTROLLER_BUTTON_DPAD_DOWN);
     }
     if (SDL_GameControllerGetAxis(pad,SDL_CONTROLLER_AXIS_TRIGGERLEFT)>
-        ((game.padHeld&PAD_L)?10480:18000)) current|=PAD_L;
-    bool turbo=SDL_GameControllerGetAxis(pad,SDL_CONTROLLER_AXIS_TRIGGERRIGHT)>(game.padFast?10480:18000);
+        (game.physicalHeld&PHYS(TRIGGER_L)?10480:18000)) raw|=PHYS(TRIGGER_L);
+    if (SDL_GameControllerGetAxis(pad,SDL_CONTROLLER_AXIS_TRIGGERRIGHT)>
+        (game.physicalHeld&PHYS(TRIGGER_R)?10480:18000)) raw|=PHYS(TRIGGER_R);
+    uint32_t edge=raw&~game.physicalHeld;
+    game.physicalHeld=raw;
     if (game.ignorePad) {
-        game.padHeld=0;
-        game.ignorePad=current!=0 || turbo;
-        game.padFast=false;
+        game.ignorePad=raw!=0;
+        game.padHeld=0;game.padFast=false;
         return;
     }
-    uint16_t edge=current & ~game.padHeld;
-    game.padHeld=current;
-    game.padFast=turbo && !game.paused;
-    if (game.paused) {
-        if (edge&PAD_B) go_back();
-        else if (edge&PAD_UP) change_selection(-1);
-        else if (edge&PAD_DOWN) change_selection(1);
-        else if ((edge&(PAD_A|PAD_START)) || ((edge&(PAD_LEFT|PAD_RIGHT)) &&
-                 !game.graphicsMenu && game.selection>=DISPLAY && game.selection<=PAD_LAYOUT)) select_item();
+    if (game.capturing) {
+        if (edge&PHYS(SDL_CONTROLLER_BUTTON_GUIDE)) go_back();
+        else if (game.padColumn && edge) rebind(__builtin_ctz(edge));
+        return;
     }
+    unsigned bits=0,pressed=0;
+    for (uint32_t p=raw;p;p&=p-1) {
+        int code=__builtin_ctz(p);
+        unsigned bit=code==SDL_CONTROLLER_BUTTON_GUIDE?ACT_PAUSE:mapped_pad(code,game.paused);
+        bits|=bit;
+        if (edge&PHYS(code)) pressed|=bit;
+    }
+    if (pressed&ACT_PAUSE) { toggle_pause();return; }
+    game.padFast=!game.paused && (bits&ACT_FAST);
+    game.padHeld=game.paused?0:bits&~(ACT_FAST|ACT_PAUSE);
+    if (game.paused) menu_input(pressed);
 }
 
 static void dispatch(SDL_Event ev) {
@@ -666,10 +811,15 @@ static void dispatch(SDL_Event ev) {
         case SDL_QUIT: game.done=true; break;
         case SDL_CONTROLLERDEVICEADDED: case SDL_CONTROLLERDEVICEREMOVED: connect_pad(true);break;
         case SDL_CONTROLLERBUTTONDOWN:
-            if (!game.unfocused && own_button(&ev.cbutton)) {
-                if (ev.cbutton.button==SDL_CONTROLLER_BUTTON_RIGHTSTICK ||
-                    ev.cbutton.button==SDL_CONTROLLER_BUTTON_GUIDE) toggle_pause();
-                else if (!game.ignorePad) game.padPressed|=controller_bit(ev.cbutton.button);
+            if (!game.unfocused && !game.ignorePad && own_button(&ev.cbutton) &&
+                ev.cbutton.button<=SDL_CONTROLLER_BUTTON_DPAD_RIGHT)
+                game.padDown|=PHYS(ev.cbutton.button);
+            break;
+        case SDL_CONTROLLERAXISMOTION:
+            if (!game.unfocused && !game.ignorePad && game.pad && ev.caxis.value>18000 &&
+                ev.caxis.which==SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(game.pad))) {
+                if (ev.caxis.axis==SDL_CONTROLLER_AXIS_TRIGGERLEFT) game.padDown|=PHYS(TRIGGER_L);
+                if (ev.caxis.axis==SDL_CONTROLLER_AXIS_TRIGGERRIGHT) game.padDown|=PHYS(TRIGGER_R);
             }
             break;
         case SDL_KEYDOWN: case SDL_KEYUP:
@@ -678,6 +828,7 @@ static void dispatch(SDL_Event ev) {
         case SDL_WINDOWEVENT:
             if (ev.window.event==SDL_WINDOWEVENT_FOCUS_LOST) {
                 game.unfocused=true;
+                if (game.capturing) cancel_bind();
                 if (!game.paused) pause_play(true);
             } else if (ev.window.event==SDL_WINDOWEVENT_FOCUS_GAINED) {
                 game.unfocused=false;
@@ -685,15 +836,29 @@ static void dispatch(SDL_Event ev) {
             break;
         case SDL_MOUSEMOTION: case SDL_MOUSEBUTTONUP: {
             bool click=ev.type==SDL_MOUSEBUTTONUP;
-            if (click && ev.button.button==SDL_BUTTON_RIGHT) { toggle_pause();break; }
+            if (click && ev.button.button==SDL_BUTTON_RIGHT) {
+                if (game.controlMenu || game.optionsMenu || game.graphicsMenu) go_back();
+                else toggle_pause();
+                break;
+            }
+            if (game.capturing) { if (click) go_back();break; }
             if (!game.paused || !game.scale || (click && ev.button.button!=SDL_BUTTON_LEFT)) break;
             int x=click?ev.button.x:ev.motion.x, y=click?ev.button.y:ev.motion.y;
             coords(&x,&y);
-            int top=game.startup?124:MENU_TOP, spacing=game.startup?26:MENU_GAP;
-            int count=game.startup?3:MENU_COUNT, height=game.startup?21:MENU_HEIGHT;
-            int left=89;
+            if (game.controlMenu) {
+                if (x>=29 && x<323 && y>=KEY_TOP && y<KEY_TOP+KEY_COUNT*KEY_GAP) {
+                    game.selection=(y-KEY_TOP)/KEY_GAP;
+                    if (x>=119) game.padColumn=x>=220;
+                    if (click && (x>=119 || game.selection==KEY_BACK)) select_item();
+                }
+                break;
+            }
+            int top=game.startup?117:MENU_TOP,spacing=game.startup?25:MENU_GAP;
+            int count=game.startup?4:MENU_COUNT,height=game.startup?21:MENU_HEIGHT,left=89;
             if (game.graphicsMenu) {
                 top=ART_TOP;spacing=ART_GAP;count=ART_COUNT;height=ART_HEIGHT;left=82;
+            } else if (game.optionsMenu) {
+                top=OPT_TOP;spacing=OPT_GAP;count=OPT_COUNT;height=OPT_HEIGHT;left=60;
             }
             if (x>=left && x<352-left && y>=top && y<top+spacing*count && (y-top)%spacing<height) {
                 game.selection=(y-top)/spacing;
@@ -722,6 +887,7 @@ static void play(void) {
     while (!game.done && !platform_input_quit_requested()) {
         SDL_Event ev;
         while (SDL_PollEvent(&ev)) dispatch(ev);
+        if (game.capturing && SDL_GetTicks64()>=game.captureUntil) go_back();
         controller();
         if (game.done) break;
         if (game.paused) {
@@ -733,10 +899,10 @@ static void play(void) {
         }
         if (!game.fast && (game.tab||game.padFast)) silence();
         game.fast=game.tab||game.padFast;
-        for (int i=0; i<(game.fast?3:1); i++) {
-            eb_tick(game.held|game.pressed|game.padHeld);
-            game.pressed=0;
-        }
+        uint16_t held=game.held|game.padHeld;
+        if (game.fast) eb_fast_ticks(held|game.pressed,held);
+        eb_tick(held|(game.fast?0:game.pressed));
+        game.pressed=0;
         if (eb_save_failed()) {
             pause_play(true);
             SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,"Could not save",
@@ -808,13 +974,14 @@ static int failure(const char *reason) {
 
 int main(int argc,char **argv) {
     const char *rom=NULL,*dir=NULL,*save_in=NULL,*save_out=NULL;
-    const char *textures=NULL,*capture=NULL;
-    bool only=false,resume=false,full=false,title=false;
+    const char *textures=NULL,*capture=NULL,*make=NULL;
+    bool only=false,resume=false,full=false,title=false,snes=false;
     for (int i=1;i<argc;i++) {
         const char *arg=argv[i];
         if (!strcmp(arg,"-h") || !strcmp(arg,"--help")) {usage();return 0;}
         else if (!strcmp(arg,"--data-dir") && i+1<argc) dir=argv[++i];
         else if (!strcmp(arg,"--textures") && i+1<argc) textures=argv[++i];
+        else if (!strcmp(arg,"--make-postcard") && i+1<argc) { make=argv[++i];only=true; }
         else if (!strcmp(arg,"--dump-tiles") && i+1<argc) capture=argv[++i];
         else if (!strcmp(arg,"--rom") && i+1<argc) rom=argv[++i];
         else if (!strcmp(arg,"--import-save") && i+1<argc) save_in=argv[++i];
@@ -823,7 +990,7 @@ int main(int argc,char **argv) {
         else if (!strcmp(arg,"--resume")) resume=true;
         else if (!strcmp(arg,"--title")) title=true;
         else if (!strcmp(arg,"--stats")) game.stats=true;
-        else if (!strcmp(arg,"--snes-layout")) game.positions=true;
+        else if (!strcmp(arg,"--snes-layout")) snes=true;
         else if (!strcmp(arg,"--fullscreen")) full=true;
         else if (!strcmp(arg,"--wide")) game.wide=true;
         else if (!strcmp(arg,"--classic")) game.wide=false;
@@ -832,6 +999,8 @@ int main(int argc,char **argv) {
         else { usage();return 2; }
     }
     if (title && resume) return failure("Choose either --title or --resume.");
+    if (make && (textures || save_in || save_out || capture))
+        return failure("Use --make-postcard with just --data-dir or --rom.");
     if (save_in && resume) return failure("Choose --import-save or --resume, one at a time.");
     char buf[PATH_MAX];
     if (!dir) {
@@ -850,6 +1019,7 @@ int main(int argc,char **argv) {
     EbGraphics initial=EB_ORIGINAL;
     if (textures) {
         if (!strcmp(textures,"4x")) initial=EB_SMOOTH;
+        else if (!strcmp(textures,"postcard")) initial=EB_POSTCARD;
         else if (strcmp(textures,"original")) { game.packPath=textures;initial=EB_CUSTOM; }
     } else initial=(EbGraphics)eb_graphics_preference();
     if (!only || game.packPath) {
@@ -859,15 +1029,30 @@ int main(int argc,char **argv) {
             fprintf(stderr,"%s\n",pack_error(art));
             notify(pack_error(art));
         }
-        if (!eb_hd_select(initial)) eb_hd_select(EB_ORIGINAL);
+        if (initial!=EB_POSTCARD && !eb_hd_select(initial)) eb_hd_select(EB_ORIGINAL);
     }
     EbResult result=rom ? eb_import_path(rom):local_image();
     if (result!=EB_OK && (rom || only)) return failure(eb_message(result));
     if (!only && !setup_video()) return failure(SDL_GetError());
+    if (!only) {
+        if (!eb_read_controls(&bindings,sizeof bindings) || !bindings_valid(&bindings)) bindings=initialKeys;
+        if (snes) bindings.layout=POSITIONS;
+    }
     if (result!=EB_OK && !import_screen(result,browse)) {
         if (game.pad) SDL_GameControllerClose(game.pad);
         SDL_Quit();
         return 0;
+    }
+    if (make) {
+        if (eb_postcard_export(make)!=HD_OK)
+            return failure("Cannot write Postcard 8X. Choose a new filename and check available storage.");
+        printf("Postcard 8X: %u tiles saved to %s\n",eb_postcard_count,make);
+        eb_hd_close();
+        return 0;
+    }
+    if (!only && initial==EB_POSTCARD && !eb_hd_select(EB_POSTCARD)) {
+        if (textures) return failure("Unable to create Postcard 8X. Check available storage.");
+        notify("POSTCARD UNAVAILABLE. USING ORIGINAL");
     }
     if (save_in && !import_save(save_in)) return failure("Could not import. Use a valid 8192-byte US .srm file.");
     if (only && !save_out) { puts("Import verified.");return 0; }

@@ -62,7 +62,7 @@ static bool read_all(int fd, uint8_t *bytes, size_t len) {
     return true;
 }
 
-static bool replace_file(const char *name, const uint8_t *bytes, size_t len) {
+static bool replace_source(const char *name, const uint8_t *bytes, size_t len, int source) {
     char tmp[96];
     if (snprintf(tmp,sizeof tmp,".%s.tmp",name)>=(int)sizeof tmp) return false;
     /* The directory lock excludes other instances, including during recovery
@@ -70,20 +70,35 @@ static bool replace_file(const char *name, const uint8_t *bytes, size_t len) {
     unlinkat(folder,tmp,0);
     int fd=openat(folder,tmp,O_WRONLY|O_CLOEXEC|O_CREAT|O_EXCL|O_NOFOLLOW,0600);
     if (fd<0) return false;
-    while (len) {
-        ssize_t n=write(fd,bytes,len);
+    uint8_t block[32768];
+    size_t offset=0;
+    while (offset<len) {
+        size_t chunk=len-offset;
+        const uint8_t *p;
+        if (source>=0) {
+            if (chunk>sizeof block) chunk=sizeof block;
+            ssize_t nr=pread(source,block,chunk,(off_t)offset);
+            if (nr<0 && errno==EINTR) continue;
+            if (nr<=0) break;
+            chunk=(size_t)nr;
+            p=block;
+        } else p=bytes+offset;
+        ssize_t n=write(fd,p,chunk);
         if (n<0 && errno==EINTR) continue;
         if (n<=0) break;
-        len-=(size_t)n;
-        bytes+=n;
+        offset+=(size_t)n;
     }
-    bool ok=!len && fsync(fd)==0;
+    bool ok=offset==len && fsync(fd)==0;
     if (close(fd)<0) ok=false;
     if (!ok || renameat(folder,tmp,folder,name)<0) {
         unlinkat(folder,tmp,0);
         return false;
     }
     return fsync(folder)==0;
+}
+
+static bool replace_file(const char *name,const uint8_t *bytes,size_t len) {
+    return replace_source(name,bytes,len,-1);
 }
 
 EbResult eb_cache(void) {
@@ -286,8 +301,46 @@ void *platform_savestate_scratch(size_t *out) {
     return scratch;
 }
 
-bool eb_store_pack(const uint8_t *bytes, size_t length) {
-    return replace_file(EB_PACK,bytes,length);
+int eb_pack_scratch(void) {
+    // An unlinked private copy keeps live reload safe even when an editor
+    // truncates the selected path while the renderer is reading tiles.
+    const char *name=".tiles.tmp";
+    unlinkat(folder,name,0);
+    int fd=openat(folder,name,O_CREAT|O_EXCL|O_NOFOLLOW|O_RDWR|O_CLOEXEC,0600);
+    if (fd>=0 && unlinkat(folder,name,0)<0) { close(fd);return -1; }
+    return fd;
+}
+
+bool eb_store_pack(int source,size_t length) {
+    if (source<0 || length>EB_PACK_LIMIT) return false;
+#ifdef __ANDROID__
+    /* The Android document picker streams into a private file next to
+     * textures.ebhd. Commit exactly the inode we parsed, with no second
+     * file-sized allocation on disk. Test fixtures still use the copy path. */
+    const char *staged=".textures.part";
+    struct stat tmp, checked;
+    if (!fstatat(folder,staged,&tmp,AT_SYMLINK_NOFOLLOW)) {
+        if (fstat(source,&checked) || !S_ISREG(tmp.st_mode) || tmp.st_nlink!=1 ||
+            tmp.st_dev!=checked.st_dev || tmp.st_ino!=checked.st_ino ||
+            tmp.st_size!=(off_t)length || fchmod(source,0600) || fsync(source)) return false;
+        if (renameat(folder,staged,folder,EB_PACK)) return false;
+        return fsync(folder)==0;
+    }
+    if (errno!=ENOENT) return false;
+#endif
+    return replace_source(EB_PACK,NULL,length,source);
+}
+
+bool eb_read_controls(void *bytes,size_t length) {
+    int fd=openat(folder,"controls.cfg",O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK);
+    if (fd<0) return false;
+    bool ok=read_all(fd,bytes,length);
+    close(fd);
+    return ok;
+}
+
+bool eb_store_controls(const void *bytes,size_t length) {
+    return replace_file("controls.cfg",bytes,length);
 }
 
 uint8_t eb_graphics_preference(void) {

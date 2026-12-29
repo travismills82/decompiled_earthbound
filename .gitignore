@@ -11,6 +11,8 @@
 *.ebpak
 *.ebdata
 *.state
+*.ppm
+.textures.part
 quick.[01]
 suspend.[01]
 session.lock
@@ -36,3 +38,4 @@ __pycache__/
 *.[eE][bB][hH][dD]
 *.[eE][bB][tT][iI][lL][eE][sS]
 graphics.cfg
+controls.cfg

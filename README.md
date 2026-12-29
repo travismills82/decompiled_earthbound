@@ -1,8 +1,8 @@
 # EarthBound for Android and Linux
 
-Play the US edition of EarthBound with an Xbox controller, touch controls or a keyboard. Both native players run offline after a one-time import. Choose original pixels, **Smooth 4X** or a [custom HD texture pack](docs/TEXTURES.md).
+Play the US edition of EarthBound with an Xbox controller, touch controls or a keyboard. Both native players run offline after a one-time import. Choose original pixels, **Smooth 4X**, **Postcard 8×** or a [custom HD texture pack](docs/TEXTURES.md).
 
-**Bring your own uncompressed US cartridge image** (`.smc` or `.sfc`). The downloads contain the players only. The game data comes from your own file.
+**Bring your own uncompressed US cartridge image** (`.smc` or `.sfc`). The downloads include the players and local pack generator. The game data comes from your own file.
 
 ## Downloads
 
@@ -39,13 +39,29 @@ At the title screen, press **Menu** on Xbox, **Start** on the phone or **Enter**
 
 ## Graphics
 
-Open **Pause → Graphics** while playing. Both apps start in **Original** and remember the mode you select. **Smooth 4X** smooths pixel edges with a GPU shader on supported hardware, with a software fallback. It needs no extra files.
+Open **Options** from the pause menu or the screen that offers **Continue where you left off**. Both players remember the selected mode.
 
-For **Custom pack**, choose **Import pack** and select an EarthBound `.ebhd` file. The player supports 2×, 4× and 8× indexed replacements. Unmatched tiles keep their original art. Linux also accepts drag-and-drop, **F2** to switch modes and **F3** to reload. Try `./EarthBound --textures 4x` for a single launch.
+* **Graphics → Postcard 8×** generates a pack on the device from your imported cartridge. It includes 30,645 indexed replacements, with added details for selected locations and sprites. There is no separate art download.
+* **Load HD texture pack** opens the file picker for a 2×, 4× or 8× EarthBound `.ebhd` file. A successful import selects **Custom pack** and preserves Postcard as a separate option.
+* **Graphics → Smooth 4X** uses a GPU shader where supported and a CPU fallback elsewhere. **Original** is the default.
 
-The [texture guide](docs/TEXTURES.md) covers importing, capturing tiles, editing indexed PNG sheets, building packs and live reload. The Linux archive includes the Python editor. The downloads contain no replacement artwork.
+On Linux you can drag a pack onto the window, switch graphics with F2 and reload the pack with F3. To save an editable Postcard file after importing the game, close the player and run the following command from the extracted folder. Choose a new filename for each export.
 
-## Xbox controls
+```sh
+./EarthBound --make-postcard Postcard-8x.ebhd
+```
+
+The [texture guide](docs/TEXTURES.md) covers the file format, large packs, editable sheets, capture and live reload. Keep packs and sheets made from cartridge graphics private.
+
+## Configure controls
+
+Open **Options → Configure controls** to change any of 14 gameplay actions, including Pause and 3× speed. Choose an action, then press the new input. Assigning an input already in use swaps the two actions. Changes save automatically, independently of game saves. **A / B** on a controller and the default keyboard controls still operate the menus.
+
+* **Android** offers **Remap gamepad**, **Remap keyboard** and **Edit touch layout**. For the gamepad, you can also tap a button name without connecting the controller. In the touch editor, drag the D-pad or any button, use **− / +** for 80–120% size and tap **Save**. Portrait and landscape layouts are independent. **Reset** previews the default layout for the current orientation. **Cancel** discards edits.
+* **Linux** shows keyboard and gamepad bindings side by side. Use Left and Right to select a column. Press X on the keyboard or A on the controller to edit, or click a cell. Press Escape to cancel. The **Defaults** row resets one column at a time. The player stores these choices in `controls.cfg` in its data folder.
+
+### Default controls
+
 
 Connect through your operating system using USB or Bluetooth. Android's **Auto** setting hides the touch deck while a controller is connected. Click the right stick to pause. Disconnecting during gameplay pauses both players.
 
@@ -60,12 +76,12 @@ Connect through your operating system using USB or Bluetooth. Android's **Auto**
 | RB | W | Bicycle bell |
 | Menu | Enter | Start |
 | View | Shift | Select |
-| Right stick click | Escape | Pause or resume |
+| Right stick click | P or Escape | Pause. Escape also backs out of menus |
 | Hold RT | Tab | 3× speed, sound temporarily off |
 
-**Xbox labels** is the default. **SNES positions** swaps A with B and X with Y during gameplay. Player menus always use A to confirm and B to go back. Change layouts in Android under **Pause → Controls and rotation → Xbox and other gamepads** or **Gamepad · Connected**. On Linux, use the Gamepad row in Pause, F4, or launch with `--snes-layout`.
+**Xbox labels** is the default. **SNES positions** swaps A with B and X with Y during gameplay. Android offers both presets in **Remap gamepad**. Linux has **Options → Gamepad layout**, F4 and the `--snes-layout` launch option. The D-pad and left stick share direction bindings.
 
-**Android.** Tap pause at the top right, press Back, or tap the display if controls are hidden. The double arrow and Tab toggle fast-forward. The pause menu controls sound, classic 4∶3 or expanded 16∶9 view, haptics, rotation, and touch controls. The app remembers your choices. It suspends when moved to the background.
+**Android.** Tap Pause at the top right, press Back, or tap the display when touch controls are hidden. The double arrow and Tab toggle fast-forward. The pause menu also controls sound and classic 4∶3 or expanded 16∶9 view. Use Options for rotation and touch settings. The game suspends when moved to the background.
 
 **Linux.** Right-click or press Escape to pause. F5 quick saves, F8 quick loads, F9 switches the view, F11 toggles fullscreen, M toggles sound and holding Tab speeds up play. Closing the window saves the current session. Use `--title` to start from the game's opening, `--resume` to load a suspend point, or `--stats` for timing information. The default view is 4∶3.
 

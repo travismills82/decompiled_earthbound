@@ -18,12 +18,15 @@ FILES = DOCS + """
 .gitignore CMakeLists.txt play.sh
 android/AndroidManifest.xml android/bridge.c
 android/res/drawable/icon.xml android/res/values/style.xml
+android/src/org/earthbound/us/ControlMap.java
 android/src/org/earthbound/us/GameActivity.java
 android/src/org/earthbound/us/GameCanvas.java
 android/src/org/earthbound/us/GameRunner.java
 android/src/org/earthbound/us/Gamepad.java
 android/src/org/earthbound/us/NativeGame.java
 android/src/org/earthbound/us/SmoothShader.java
+android/src/org/earthbound/us/TouchLayout.java
+native/controls.h native/postcard.h native/postcard.c native/card_writer.inc
 native/hallz.c native/hallz.h native/import.c native/import.h
 native/hd.c native/hd.h native/hd_composite.inc native/hd_tiles.inc
 native/ppu.cmake native/smooth.c native/smooth_gl.h
@@ -35,9 +38,9 @@ scripts/Linux.Dockerfile scripts/android.sh scripts/index.html scripts/index.py
 scripts/linux.sh scripts/make_registry.py scripts/native-android.sh scripts/notices.sh
 scripts/package.py scripts/rebuild.sh scripts/recover.py scripts/requirements.txt
 scripts/source-map.sh scripts/sources.py scripts/textures.py
-tests/android-pad.py tests/artifacts.py tests/avd.sh tests/check.c tests/controller.c tests/desktop.py
+tests/ControlMapTest.java tests/android-pad.py tests/artifacts.py tests/avd.sh tests/check.c tests/controller.c tests/desktop.py
 tests/device-replay.sh tests/import.c tests/onett.txt tests/replay.py tests/route.py
-tests/device-textures.sh tests/hd.c tests/shader.c tests/texture_pack.py
+tests/device-textures.sh tests/hd.c tests/postcard.py tests/shader.c tests/texture_pack.py
 tests/run_opening.py tests/scenes.py tests/storage.py
 third_party/sha256/LICENSE.md third_party/sha256/sha-256.c third_party/sha256/sha-256.h
 """.split()

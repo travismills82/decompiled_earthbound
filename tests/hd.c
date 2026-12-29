@@ -32,8 +32,8 @@ static void tile(unsigned slot,unsigned bpp,unsigned layer,int u,int v) {
 static void scene(unsigned kind,int u,int v) {
     ppu_init();
     ppu.inidisp=kind==2 ? 8:15;
-    ppu.bgmode=kind==3 ? 0:kind==4 ? 3:1;
-    unsigned bpp=kind==3 ? 2:kind==4 ? 8:4;
+    ppu.bgmode=kind==3 ? 0:(kind==4 || kind==8) ? 3:1;
+    unsigned bpp=kind==3 ? 2:(kind==4 || kind==8) ? 8:4;
     ppu.bg_sc[0]=0x40;ppu.bg_sc[1]=0x48;
     ppu.bg_hofs[0]=3;ppu.bg_vofs[0]=5;
     ppu.tm=1;
@@ -48,6 +48,10 @@ static void scene(unsigned kind,int u,int v) {
     }
     if (kind==3 || kind==4) return;
     tile(5,4,1,u,v);
+    if (kind==8) {
+        ppu.tm=1;ppu.ts=2;ppu.cgwsel=2;ppu.cgadsub=0x71;
+        return;
+    }
     tile(7,4,4,u,v);
     tile(8,4,3,-1,-1); /* unmatched native sprite above and below HD objects */
     ppu.tm=19;
@@ -107,6 +111,15 @@ int main(int argc,char **argv) {
     bool full;
     CHECK(eb_hd_finish(&count,&full) && count>=6 && !full);
     CHECK(!eb_hd_capture("capture.ebtiles"));
+    CHECK(eb_hd_capture("capture-large.ebtiles"));
+    for (unsigned i=1;i<=65540;i++) {
+        uint8_t planes[64]={i,i>>8,i>>16};
+        uint16_t colors[256]={0};
+        eb_hd_begin();
+        CHECK(!eb_hd_tile(0,8,1,planes,colors));
+        CHECK(!eb_hd_tile(0,8,1,planes,colors));
+    }
+    CHECK(eb_hd_finish(&count,&full) && count==65540 && !full);
     for (scale=2;scale<=8;scale*=2) {
         char filename[32];
         snprintf(filename,sizeof filename,"fixture%u.ebhd",scale);
@@ -114,18 +127,24 @@ int main(int argc,char **argv) {
         CHECK(eb_hd_select(EB_CUSTOM));
         CHECK(eb_store_graphics(EB_CUSTOM) && eb_graphics_preference()==EB_CUSTOM);
         uint16_t *before=eb_hd_pixels;
-        for (int i=0;i<9;i++) {
+        for (int i=0;i<19;i++) {
             snprintf(filename,sizeof filename,"bad%d.ebhd",i);
             CHECK(eb_hd_load(filename,true)==HD_INVALID);
             CHECK(before==eb_hd_pixels && eb_graphics==EB_CUSTOM && eb_hd_scale==scale);
         }
-        for (flip=0;flip<4;flip++) for (unsigned k=0;k<8;k++) check(k);
+        for (flip=0;flip<4;flip++) for (unsigned k=0;k<9;k++) check(k);
         CHECK(eb_hd_select(EB_CUSTOM));
         ppu.inidisp=0x80;
         platform_render_frame(NULL);
         for (unsigned i=0;i<EB_WIDTH*EB_HEIGHT*scale*scale;i++) CHECK(eb_hd_pixels[i]==0);
         printf("PASS %uX, all flips, depth, sprite order, windows, alpha, fades, color math, invalid reload\n",scale);
     }
+    scale=8;
+    CHECK(eb_hd_load("compact.ebhd",false)==HD_OK && eb_custom_scale==8);
+    for (flip=0;flip<4;flip++) {check(1);check(4);check(8);}
+    CHECK(eb_hd_load("large.ebhd",false)==HD_OK && eb_hd_count==8108);
+    flip=2;
+    check(8);
     eb_hd_close();
     CHECK(!eb_hd_select(EB_CUSTOM));
     printf("PASS %llu subpixels agree with the native renderer\n",compared);

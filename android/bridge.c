@@ -57,7 +57,7 @@ JNIEXPORT jstring JNICALL JNI_FN(loadPack)(JNIEnv *env,jclass cls,jstring file,j
     HdResult result=eb_hd_load(path,install);
     (*env)->ReleaseStringUTFChars(env,file,path);
     if (result==HD_OK) {
-        LOG("HD pack verified: %uX, %u tiles",eb_hd_scale,eb_hd_count);
+        LOG("HD pack verified: %uX, %u tiles",eb_custom_scale,eb_hd_count);
         return NULL;
     }
     const char *reason=result==HD_IO ? "Couldn't save the pack. Check free space." :
@@ -68,7 +68,7 @@ JNIEXPORT jstring JNICALL JNI_FN(loadPack)(JNIEnv *env,jclass cls,jstring file,j
 }
 
 JNIEXPORT jint JNICALL JNI_FN(packScale)(JNIEnv *env,jclass cls) {
-    (void)env;(void)cls;return eb_hd_scale;
+    (void)env;(void)cls;return eb_custom_scale;
 }
 JNIEXPORT jint JNICALL JNI_FN(packCount)(JNIEnv *env,jclass cls) {
     (void)env;(void)cls;return eb_hd_count;
@@ -76,7 +76,8 @@ JNIEXPORT jint JNICALL JNI_FN(packCount)(JNIEnv *env,jclass cls) {
 JNIEXPORT jboolean JNICALL JNI_FN(graphics)(JNIEnv *env,jclass cls,jint mode) {
     (void)env;(void)cls;
     if (!eb_hd_select((EbGraphics)mode)) return false;
-    LOG("Graphics: %s",mode==EB_CUSTOM?"Custom pack":mode==EB_SMOOTH?"Smooth 4X":"Original");
+    if (mode==EB_POSTCARD) LOG("Graphics: Postcard 8X, %u tiles",eb_postcard_count);
+    else LOG("Graphics: %s",mode==EB_CUSTOM?"Custom pack":mode==EB_SMOOTH?"Smooth 4X":"Original");
     return true;
 }
 
@@ -84,21 +85,31 @@ JNIEXPORT jint JNICALL JNI_FN(step)(JNIEnv *env,jclass cls,jint pad,jobject bitm
     (void)cls;
     if (!booted || (speed!=1 && speed!=3) || (*env)->GetArrayLength(env,audio)!=2*EB_SAMPLES)
         return -1;
-    for (int i=0;i<speed;i++) eb_tick((uint16_t)pad);
+    if (speed==3) eb_fast_ticks((uint16_t)pad,(uint16_t)pad);
     void *pixels=NULL;
     AndroidBitmapInfo info;
     if (AndroidBitmap_getInfo(env,bitmap,&info)!=ANDROID_BITMAP_RESULT_SUCCESS) return -1;
-    unsigned scale=eb_graphics==EB_CUSTOM ? eb_hd_scale :
+    unsigned scale=eb_hd_active() ? eb_hd_scale :
         (eb_graphics==EB_SMOOTH && info.width==4*EB_WIDTH ? 4:1);
-    const uint16_t *src=eb_graphics==EB_CUSTOM ? eb_hd_pixels :
-        scale==4 ? eb_smooth4x(&eb_pixels[0][0]):&eb_pixels[0][0];
     size_t stride=EB_WIDTH*scale*sizeof(uint16_t);
     if (info.width!=EB_WIDTH*scale || info.height!=EB_HEIGHT*scale || info.stride<stride ||
         info.format!=ANDROID_BITMAP_FORMAT_RGB_565 ||
         AndroidBitmap_lockPixels(env,bitmap,&pixels)!=ANDROID_BITMAP_RESULT_SUCCESS) return -1;
-    if (info.stride==stride) memcpy(pixels,src,stride*info.height);
-    else for (unsigned y=0;y<info.height;y++)
-        memcpy((uint8_t*)pixels+info.stride*y,(const uint8_t *)src+stride*y,stride);
+    // A full 8x frame is over 9 MiB. Write it directly into the locked
+    // bitmap when the stride matches, avoiding a second full-frame copy.
+    if (eb_hd_active() && info.stride==stride) {
+        uint16_t *saved=eb_hd_pixels;
+        eb_hd_pixels=pixels;
+        eb_tick((uint16_t)pad);
+        eb_hd_pixels=saved;
+    } else {
+        eb_tick((uint16_t)pad);
+        const uint16_t *src=eb_hd_active() ? eb_hd_pixels :
+            scale==4 ? eb_smooth4x(&eb_pixels[0][0]):&eb_pixels[0][0];
+        if (info.stride==stride) memcpy(pixels,src,stride*info.height);
+        else for (unsigned y=0;y<info.height;y++)
+            memcpy((uint8_t*)pixels+info.stride*y,(const uint8_t *)src+stride*y,stride);
+    }
     AndroidBitmap_unlockPixels(env,bitmap);
     (*env)->SetShortArrayRegion(env,audio,0,2*EB_SAMPLES,eb_pcm);
     return eb_save_failed() ? 1 : 0;

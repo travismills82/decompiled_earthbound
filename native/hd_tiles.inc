@@ -6,13 +6,14 @@ typedef struct {
     const uint16_t *colors;
     int16_t dx,dy,edge;
     uint16_t priority,next;
-    uint8_t bpp;
+    uint8_t bpp,rows;
 } HdSample;
 typedef struct { uint16_t bg,obj; } HdColumn;
 static HdColumn hd_columns[EB_VIEWPORT_WIDTH];
 static uint8_t hd_resolved[EB_VIEWPORT_WIDTH];
 /* Up to four background layers, four edge extension passes and 128 sprites. */
 static HdSample hd_samples[1+20*EB_VIEWPORT_WIDTH+128*64];
+static uint16_t hd_flat[EB_VIEWPORT_WIDTH];
 static unsigned hd_used;
 
 static void hd_reset_row(void) {
@@ -21,19 +22,23 @@ static void hd_reset_row(void) {
     memset(hd_resolved,0,sizeof hd_resolved);
 }
 
-static bool hd_run(const uint8_t *pixels,const uint16_t *colors,uint16_t priority,unsigned bpp,
+static bool hd_run(const EbHdTile *tile,const uint16_t *colors,uint16_t priority,unsigned bpp,
                    int sx,int start,int count,int py,bool hf,bool vf,bool obj) {
     int s=(int)eb_hd_scale;
-    if (!pixels || hd_used+count>=sizeof hd_samples/sizeof hd_samples[0]) return false;
+    if (!tile || hd_used+count>=sizeof hd_samples/sizeof hd_samples[0]) return false;
     int dx=hf ? -1:1, dy=vf ? -8*s:8*s;
     int ty=py*s+(vf?s-1:0);
     for (int i=0;i<count;i++) {
         int x=sx+i;
         if ((unsigned)x>=EB_VIEWPORT_WIDTH) continue;
-        int tx=hf ? (8-start-i)*s-1 : (start+i)*s;
+        int col=hf ? 7-start-i : start+i;
+        int tx=col*s+(hf?s-1:0);
+        const uint8_t *pixels=tile->pixels+ty*8*s+tx;
+        uint8_t rows=(vf?tile->flipped:tile->rows)[py*8+col];
+        if (!rows && !*pixels) continue;
         uint16_t *head=obj ? &hd_columns[x].obj : &hd_columns[x].bg;
         HdSample *p=&hd_samples[++hd_used];
-        *p=(HdSample){pixels+ty*8*s+tx,colors,dx,dy,-1,priority,*head,bpp};
+        *p=(HdSample){pixels,colors,dx,dy,-1,priority,*head,bpp,rows};
         *head=(uint16_t)hd_used;
     }
     return true;
@@ -65,7 +70,7 @@ static bool hd_bg(const BGRenderCtx *ctx,unsigned num,unsigned bpp,
     if (base+(1u<<bpp)>256) return false;
     const uint16_t *pal=cgram_render+base;
     unsigned layer=__builtin_ctz((unsigned)ctx->layer_bit);
-    const uint8_t *pixels=eb_hd_tile(layer,bpp,num,tile,pal);
+    const EbHdTile *pixels=eb_hd_tile(layer,bpp,num,tile,pal);
     /* Keep deliberate SNES mosaic transitions in native blocks. */
     if (!pixels || ((ppu.mosaic>>4) && (ppu.mosaic & ctx->layer_bit))) return false;
     return hd_run(pixels,pal,high ? ctx->gp1_lm:ctx->gp0_lm,bpp,
@@ -75,6 +80,6 @@ static bool hd_bg(const BGRenderCtx *ctx,unsigned num,unsigned bpp,
 static bool hd_object(unsigned num,const uint8_t *tile,unsigned base,uint8_t priority,
                       int x,int py,bool hf,bool vf) {
     const uint16_t *pal=cgram_render+base;
-    const uint8_t *pixels=eb_hd_tile(4,4,num,tile,pal);
+    const EbHdTile *pixels=eb_hd_tile(4,4,num,tile,pal);
     return hd_run(pixels,pal,priority,4,x,0,8,py,hf,vf,true);
 }

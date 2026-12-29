@@ -16,12 +16,10 @@ final class Gamepad implements InputManager.InputDeviceListener {
     private int device=-1;
     private int buttons, stick, hat, previous;
     private boolean lt,rt,ltKey,rtKey;
-    boolean positions;
     String name;
 
-    Gamepad(GameActivity owner,boolean positions) {
+    Gamepad(GameActivity owner) {
         this.owner=owner;
-        this.positions=positions;
         manager=owner.getSystemService(InputManager.class);
     }
 
@@ -86,27 +84,21 @@ final class Gamepad implements InputManager.InputDeviceListener {
             case KEYCODE_BUTTON_SELECT: case KEYCODE_BACK: return SELECT;
             case KEYCODE_BUTTON_L1: return L;
             case KEYCODE_BUTTON_R1: return R;
+            case KEYCODE_BUTTON_THUMBR: return ControlMap.RS;
+            case KEYCODE_BUTTON_THUMBL: return ControlMap.LS;
             default: return 0;
         }
-    }
-
-    private static int swap(int bits) {
-        int mapped=bits&~(A|B|X|Y);
-        if ((bits&A)!=0) mapped|=B;
-        if ((bits&B)!=0) mapped|=A;
-        if ((bits&X)!=0) mapped|=Y;
-        if ((bits&Y)!=0) mapped|=X;
-        return mapped;
     }
 
     private void publish() {
         int dpad=hat|(buttons&(UP|DOWN|LEFT|RIGHT));
         // A deliberate D-pad press overrides drift or a different stick direction.
-        int bits=buttons | (dpad!=0?hat:stick) | ((lt||ltKey)?L:0);
+        int bits=buttons | (dpad!=0?hat:stick) | ((lt||ltKey)?ControlMap.LT:0)
+            | ((rt||rtKey)?ControlMap.RT:0);
         // Count a direction only once if Android reports both a key and a hat axis.
         int edge=bits&~previous;
         previous=bits;
-        owner.padInput(positions?swap(bits):bits,rt||rtKey,edge);
+        owner.padInput(bits,edge);
     }
 
     boolean key(KeyEvent e) {
@@ -114,7 +106,7 @@ final class Gamepad implements InputManager.InputDeviceListener {
         if (!source(e) && !(e.getDeviceId()<=0 && KeyEvent.isGamepadButton(code))) return false;
         if (e.getAction()!=ACTION_DOWN && e.getAction()!=ACTION_UP) return false;
         boolean down=e.getAction()==ACTION_DOWN;
-        if (code==KEYCODE_BUTTON_THUMBR || code==KEYCODE_BUTTON_MODE) {
+        if (code==KEYCODE_BUTTON_MODE) {
             if (down && e.getRepeatCount()==0) owner.padPause();
             return true;
         }
